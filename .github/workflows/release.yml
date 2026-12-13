@@ -103,10 +103,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libmsquic=2.6.1
 
-      - name: Install Qt 6.8.3
+      - name: Install Qt 6.12.1
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.8.3'
+          version: '6.12.1'
           arch: 'linux_gcc_64'
           modules: 'qtconnectivity'
           cache: true
