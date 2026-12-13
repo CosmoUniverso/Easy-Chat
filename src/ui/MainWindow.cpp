@@ -1,6 +1,5 @@
 #include "ui/DeviceDiscovery.h"
 #include "ui/ComposerSend.h"
-#include "ui/KnownBluetooth.h"
 #include <QCoreApplication>
 #include "ui/MainWindow.h"
 #include "core/ConversationManager.h"
@@ -200,11 +199,6 @@ MainWindow::MainWindow(const LocalIdentity &identity, CryptoEngine &crypto, Peer
     connect(groupButton, &QPushButton::clicked, this, &MainWindow::createGroup);
     connect(newChatButton, &QPushButton::clicked, this, &MainWindow::createDirectChat);
     connect(searchEdit_, &QLineEdit::textChanged, this, [this] { refreshConversations(); });
-    connect(policyBox_, &QComboBox::activated, this, [this](int) {
-        if (!currentConversationId_.isEmpty())
-            connectKnownBluetooth(conversations_.conversation(currentConversationId_), identity_.userId,
-                                  peers_, bluetooth_, selectedPolicy());
-    });
     connect(policyBox_, &QComboBox::currentIndexChanged, this, [this] {
         refreshRouteStatus();
         if (!currentConversationId_.isEmpty())

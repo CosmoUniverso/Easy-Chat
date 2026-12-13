@@ -99,7 +99,6 @@ qt_add_executable(EChat
     src/app/PluginRegistry.h
     src/app/PluginRegistry.cpp
     src/ui/ComposerSend.h
-    src/ui/KnownBluetooth.h
     src/ui/DeviceDiscovery.h
     src/ui/DeviceDiscovery.cpp
     src/ui/MainWindow.h

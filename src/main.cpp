@@ -36,7 +36,7 @@ int main(int argc, char *argv[]) {
     QApplication::setApplicationName("EC");
     const QString legacyDataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     QApplication::setApplicationName("EChat");
-    QApplication::setApplicationVersion("0.12.0-dev4.2");
+    QApplication::setApplicationVersion("0.12.0-dev4.3");
     QSettings settings;
     const auto args = app.arguments();
     const QString pluginRoot = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/plugins";

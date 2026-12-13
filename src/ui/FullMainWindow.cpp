@@ -1,6 +1,5 @@
 #include "ui/DeviceDiscovery.h"
 #include "ui/ComposerSend.h"
-#include "ui/KnownBluetooth.h"
 #include <QCoreApplication>
 #include "ui/FullMainWindow.h"
 
@@ -451,11 +450,6 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
         if (!currentConversationId_.isEmpty()) conversations_.setConversationDraft(currentConversationId_, text);
     });
 
-    connect(policyBox_, &QComboBox::activated, this, [this](int) {
-        if (!currentConversationId_.isEmpty())
-            connectKnownBluetooth(conversations_.conversation(currentConversationId_), identity_.userId,
-                                  peers_, bluetooth_, selectedPolicy());
-    });
     connect(policyBox_, &QComboBox::currentIndexChanged, this, [this] {
         refreshRouteStatus();
         if (!currentConversationId_.isEmpty())

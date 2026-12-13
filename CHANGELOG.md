@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.0-dev4.3 (unreleased)
+
+- Restore exact DEV4.1 Bluetooth adapter and manual connection behavior for regression isolation.
+- Retain DEV4.2 composer duplicate prevention and regression test. Hardware root cause not yet confirmed.
+
 ## 0.12.0-dev4.2 (unreleased)
 
 - Shared composer submit guard for Light, Full and Stealth; ignore Enter auto-repeat and reentrant send signals.

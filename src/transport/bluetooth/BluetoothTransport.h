@@ -47,7 +47,6 @@ private:
     QBluetoothServiceInfo serviceInfo_;
     QSet<QBluetoothSocket *> sockets_;
     QHash<QString, QList<QByteArray>> pending_;
-    QHash<QString, QPointer<QBluetoothSocket>> outgoing_;
 };
 
 } // namespace ec

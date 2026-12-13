@@ -4,7 +4,6 @@
 
 #include <QBluetoothLocalDevice>
 #include <QUuid>
-#include <QTimer>
 
 namespace ec {
 
@@ -85,25 +84,12 @@ void BluetoothTransport::scan() {
 }
 
 void BluetoothTransport::connectToDevice(const QString &address) {
-    const QBluetoothAddress target(address);
-    if (target.isNull() || !localAvailable()) return;
-    const QString key = target.toString();
-    if (connectedSocket(key) || outgoing_.value(key)) return;
+    if (address.isEmpty()) return;
+    if (connectedSocket(address)) return;
 
     auto *socket = new QBluetoothSocket(QBluetoothServiceInfo::RfcommProtocol, this);
-    outgoing_.insert(key, QPointer<QBluetoothSocket>(socket));
-    connect(socket, &QObject::destroyed, this, [this, key] {
-        if (outgoing_.value(key).isNull()) outgoing_.remove(key);
-    });
     attachSocket(socket);
-    QTimer::singleShot(15000, socket, [this, socket] {
-        if (socket->state() != QBluetoothSocket::SocketState::ConnectedState) {
-            socket->abort();
-            sockets_.remove(socket);
-            socket->deleteLater();
-        }
-    });
-    socket->connectToService(target, serviceUuid());
+    socket->connectToService(QBluetoothAddress(address), serviceUuid());
     emit statusMessage(QCoreApplication::translate("EChat", "Connessione Bluetooth a %1...").arg(address));
 }
 
@@ -149,10 +135,6 @@ void BluetoothTransport::attachSocket(QBluetoothSocket *socket) {
     connect(socket, &QBluetoothSocket::errorOccurred, this,
             [this, socket](QBluetoothSocket::SocketError) {
                 emit statusMessage(QCoreApplication::translate("EChat", "Bluetooth: %1").arg(socket->errorString()));
-                if (socket->state() == QBluetoothSocket::SocketState::UnconnectedState) {
-                    sockets_.remove(socket);
-                    socket->deleteLater();
-                }
             });
 
     if (socket->state() == QBluetoothSocket::SocketState::ConnectedState) {
