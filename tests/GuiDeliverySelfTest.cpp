@@ -77,7 +77,9 @@ int main(int argc, char **argv) {
     };
     receive(1,"single-");
     check(history->toPlainText().contains("single-0"), "single incoming visible");
+    std::cerr << "GUI: starting 100-message burst" << std::endl;
     receive(100,"burst-");
+    std::cerr << "GUI: burst completed" << std::endl;
     check(b.messages(id).size()==102, "all 102 texts persisted");
     check(history->toPlainText().contains("burst-99"), "burst visible in Full");
     check(compact->toPlainText().contains("burst-99"), "burst visible in Light");
