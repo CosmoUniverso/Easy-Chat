@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0-dev4.5 (unreleased)
+
+- Defer history rendering outside signal stacks and skip identical HTML.
+- Follow the latest message after layout changes; preserve manual scroll position.
+- Defer composer and peer-driven GUI refreshes.
+- Add real Light/Full widget delivery regression test.
+- Windows QtWidgets access violation still requires field validation. No transport changes.
+
 ## 0.12.0-dev4.4 (unreleased)
 
 - Auto retries alternate to known Bluetooth when ACK is missing; dial known Bluetooth on demand, while preserving strict LAN/Internet policies.

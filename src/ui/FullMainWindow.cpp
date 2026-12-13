@@ -1,5 +1,6 @@
 #include "ui/DeviceDiscovery.h"
 #include "ui/ComposerSend.h"
+#include "ui/ChatHistoryView.h"
 #include <QCoreApplication>
 #include "ui/FullMainWindow.h"
 
@@ -245,7 +246,7 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
     headerLayout->addWidget(lightButton);
     chatLayout->addWidget(header);
 
-    messages_ = new QTextBrowser;
+    messages_ = new ChatHistoryView;
     messages_->setObjectName("fullMessages");
     messages_->setOpenLinks(false);
     messages_->setOpenExternalLinks(false);
@@ -431,7 +432,12 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
     connect(fileShortcut, &QShortcut::activated, this, &FullMainWindow::sendFileFromDialog);
 
     connect(conversationList_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *current) {
-        if (current) selectConversation(current->data(Qt::UserRole).toString());
+        if (!current) return;
+        const QString id = current->data(Qt::UserRole).toString();
+        QTimer::singleShot(0, this, [this, id] {
+            const auto *selected = conversationList_->currentItem();
+            if (selected && selected->data(Qt::UserRole).toString() == id) selectConversation(id);
+        });
     });
 
     new ComposerSend(messageEdit_, sendButton, [this] {
@@ -444,8 +450,8 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
         if (currentConversationId_ != id) return;
         { const QSignalBlocker blocker(messageEdit_); messageEdit_->clear(); }
         cancelReply();
-        refreshMessages();
-        refreshConversations();
+        messages_->followLatest();
+        scheduleNetworkRefresh();
     });
     connect(messageEdit_, &QLineEdit::textChanged, this, [this](const QString &text) {
         if (!currentConversationId_.isEmpty()) conversations_.setConversationDraft(currentConversationId_, text);
@@ -467,17 +473,13 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
         if (raw.startsWith(deletePrefix)) deleteMessageFromLink(raw.mid(deletePrefix.size()));
         else if (raw.startsWith(editPrefix)) editMessageFromLink(raw.mid(editPrefix.size()));
         else if (raw.startsWith(replyPrefix)) beginReply(raw.mid(replyPrefix.size()));
-        else if (raw.startsWith(jumpPrefix)) messages_->scrollToAnchor(raw.mid(jumpPrefix.size()));
+        else if (raw.startsWith(jumpPrefix)) messages_->jumpToMessage(raw.mid(jumpPrefix.size()));
         else if (raw.startsWith(openFilePrefix)) openFileFromLink(raw.mid(openFilePrefix.size()));
     });
 
     connect(&conversations_, &ConversationManager::conversationUpdated, this, [this](const Conversation &conversation) {
-        refreshConversations();
-        if (conversation.id == currentConversationId_) {
-            refreshHeader();
-            refreshDetails();
-            refreshRouteStatus();
-        }
+        Q_UNUSED(conversation);
+        scheduleNetworkRefresh();
     });
     connect(&conversations_, &ConversationManager::messageAdded, this, [this](const Message &message) {
         if (message.conversationId == currentConversationId_ && isVisible()) {
@@ -515,10 +517,7 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
         statusLabel_->setText(error);
     });
     connect(&peers_, &PeerManager::peerUpdated, this, [this](const Peer &) {
-        refreshConversations();
-        refreshHeader();
-        refreshDetails();
-        refreshRouteStatus();
+        scheduleNetworkRefresh();
     });
     connect(&peers_, &PeerManager::securityWarning, this, [this](const QString &warning) {
         statusLabel_->setText(warning);
@@ -609,6 +608,7 @@ void FullMainWindow::scheduleNetworkRefresh() {
     QTimer::singleShot(35, this, [this] {
         networkRefreshPending_ = false;
         refreshConversations();
+        refreshHeader();
         refreshMessages();
         refreshTransfers(); refreshDetails();
         refreshRouteStatus();
@@ -780,7 +780,7 @@ void FullMainWindow::refreshHeader() {
 
 void FullMainWindow::refreshMessages() {
     if (currentConversationId_.isEmpty()) {
-        messages_->setHtml(QCoreApplication::translate("EChat", "<html><body style='font-family:sans-serif;background:#0f1115;color:#8f99a8;'><div style='text-align:center;margin-top:150px;font-size:15px;'>Scegli una chat dalla colonna a sinistra.</div></body></html>"));
+        messages_->setHistory(QString{}, QCoreApplication::translate("EChat", "<html><body style='font-family:sans-serif;background:#0f1115;color:#8f99a8;'><div style='text-align:center;margin-top:150px;font-size:15px;'>Scegli una chat dalla colonna a sinistra.</div></body></html>"));
         return;
     }
 
@@ -879,8 +879,7 @@ void FullMainWindow::refreshMessages() {
         html += QCoreApplication::translate("EChat", "<div style='text-align:center;margin-top:120px;color:#7f8998;'>Nessun messaggio. Scrivi il primo messaggio.</div>");
     }
     html += QStringLiteral("</body></html>");
-    messages_->setHtml(html);
-    messages_->verticalScrollBar()->setValue(messages_->verticalScrollBar()->maximum());
+    messages_->setHistory(currentConversationId_, html);
 }
 
 void FullMainWindow::refreshDetails() {

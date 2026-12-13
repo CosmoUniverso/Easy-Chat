@@ -98,6 +98,7 @@ qt_add_executable(EChat
     src/app/PluginRuntime.h
     src/app/PluginRegistry.h
     src/app/PluginRegistry.cpp
+    src/ui/ChatHistoryView.h
     src/ui/ComposerSend.h
     src/ui/DeviceDiscovery.h
     src/ui/DeviceDiscovery.cpp
@@ -153,6 +154,15 @@ endif()
 option(ECHAT_BUILD_TESTS "Build EChat self-tests" OFF)
 if (ECHAT_BUILD_TESTS)
     enable_testing()
+    qt_add_executable(EChatGuiDeliverySelfTest
+        tests/GuiDeliverySelfTest.cpp
+        src/app/Appearance.cpp
+        src/ui/MainWindow.cpp src/ui/MainWindow.h
+        src/ui/FullMainWindow.cpp src/ui/FullMainWindow.h
+        src/ui/DeviceDiscovery.cpp src/ui/ChatHistoryView.h)
+    target_link_libraries(EChatGuiDeliverySelfTest PRIVATE echat_core Qt6::Widgets)
+    add_test(NAME GuiDelivery COMMAND EChatGuiDeliverySelfTest)
+    set_tests_properties(GuiDelivery PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     qt_add_executable(EChatBurstDeliverySelfTest tests/BurstDeliverySelfTest.cpp)
     target_link_libraries(EChatBurstDeliverySelfTest PRIVATE echat_core)
     add_test(NAME BurstDelivery COMMAND EChatBurstDeliverySelfTest)

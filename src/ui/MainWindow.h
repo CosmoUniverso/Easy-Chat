@@ -13,6 +13,7 @@ class QDialog;
 class QWidget;
 
 namespace ec {
+class ChatHistoryView;
 class BluetoothTransport;
 class ConversationManager;
 class CryptoEngine;
@@ -69,7 +70,7 @@ private:
 
     QString currentConversationId_;
     QListWidget *conversationList_ = nullptr;
-    QTextBrowser *messages_ = nullptr;
+    ChatHistoryView *messages_ = nullptr;
     QLineEdit *messageEdit_ = nullptr;
     QLineEdit *searchEdit_ = nullptr;
     QComboBox *policyBox_ = nullptr;
@@ -84,7 +85,7 @@ private:
     QPushButton *groupManageButton_ = nullptr;
     QDialog *stealthDialog_ = nullptr;
     QLabel *stealthTitle_ = nullptr;
-    QTextBrowser *stealthMessages_ = nullptr;
+    ChatHistoryView *stealthMessages_ = nullptr;
     QLineEdit *stealthMessageEdit_ = nullptr;
 };
 

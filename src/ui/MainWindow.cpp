@@ -1,5 +1,6 @@
 #include "ui/DeviceDiscovery.h"
 #include "ui/ComposerSend.h"
+#include "ui/ChatHistoryView.h"
 #include <QCoreApplication>
 #include "ui/MainWindow.h"
 #include "core/ConversationManager.h"
@@ -139,7 +140,7 @@ MainWindow::MainWindow(const LocalIdentity &identity, CryptoEngine &crypto, Peer
     headerLayout->addLayout(titleRow); headerLayout->addWidget(routeLabel_); headerLayout->addWidget(securityLabel_);
     right->addWidget(chatHeader);
 
-    messages_ = new QTextBrowser;
+    messages_ = new ChatHistoryView;
     messages_->setObjectName("messages");
     messages_->setOpenLinks(false);
     messages_->setOpenExternalLinks(false);
@@ -215,14 +216,19 @@ MainWindow::MainWindow(const LocalIdentity &identity, CryptoEngine &crypto, Peer
         if (currentConversationId_ != id) return;
         { const QSignalBlocker blocker(messageEdit_); messageEdit_->clear(); }
         cancelReply();
-        refreshMessages();
-        refreshConversations();
+        messages_->followLatest();
+        scheduleNetworkRefresh();
     });
     connect(messageEdit_, &QLineEdit::textChanged, this, [this](const QString &text) {
         if (!currentConversationId_.isEmpty()) conversations_.setConversationDraft(currentConversationId_, text);
     });
     connect(conversationList_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *current) {
-        if (current) selectConversation(current->data(Qt::UserRole).toString());
+        if (!current) return;
+        const QString id = current->data(Qt::UserRole).toString();
+        QTimer::singleShot(0, this, [this, id] {
+            const auto *selected = conversationList_->currentItem();
+            if (selected && selected->data(Qt::UserRole).toString() == id) selectConversation(id);
+        });
     });
     connect(messages_, &QTextBrowser::anchorClicked, this, [this](const QUrl &url) {
         const QString raw = url.toString();
@@ -234,12 +240,12 @@ MainWindow::MainWindow(const LocalIdentity &identity, CryptoEngine &crypto, Peer
         if (raw.startsWith(deletePrefix)) deleteMessageFromLink(raw.mid(deletePrefix.size()));
         else if (raw.startsWith(editPrefix)) editMessageFromLink(raw.mid(editPrefix.size()));
         else if (raw.startsWith(replyPrefix)) beginReply(raw.mid(replyPrefix.size()));
-        else if (raw.startsWith(jumpPrefix)) messages_->scrollToAnchor(raw.mid(jumpPrefix.size()));
+        else if (raw.startsWith(jumpPrefix)) messages_->jumpToMessage(raw.mid(jumpPrefix.size()));
         else if (raw.startsWith(openFilePrefix)) openFileFromLink(raw.mid(openFilePrefix.size()));
     });
     connect(&conversations_, &ConversationManager::conversationUpdated, this, [this](const Conversation &c) {
-        refreshConversations();
-        if (c.id == currentConversationId_) { refreshHeader(); refreshRouteStatus(); }
+        Q_UNUSED(c);
+        scheduleNetworkRefresh();
     });
     connect(&conversations_, &ConversationManager::messageAdded, this, [this](const Message &m) {
         const bool compactVisible = stealthDialog_ && stealthDialog_->isVisible();
@@ -266,7 +272,7 @@ MainWindow::MainWindow(const LocalIdentity &identity, CryptoEngine &crypto, Peer
         userLabel_->setText(QStringLiteral("@%1").arg(username));
         statusLabel_->setText(QCoreApplication::translate("EChat", "Username aggiornato: @%1").arg(username));
     });
-    connect(&peers_, &PeerManager::peerUpdated, this, [this](const Peer &) { refreshConversations(); refreshRouteStatus(); refreshHeader(); });
+    connect(&peers_, &PeerManager::peerUpdated, this, [this](const Peer &) { scheduleNetworkRefresh(); });
     connect(&peers_, &PeerManager::securityWarning, this, [this](const QString &warning) {
         statusLabel_->setText(warning); QMessageBox::warning(this, QCoreApplication::translate("EChat", "EChat — sicurezza"), warning);
     });
@@ -357,6 +363,7 @@ void MainWindow::scheduleNetworkRefresh() {
     QTimer::singleShot(35, this, [this] {
         networkRefreshPending_ = false;
         refreshConversations();
+        refreshHeader();
         refreshMessages();
         refreshStealthMode();
         refreshRouteStatus();
@@ -428,7 +435,7 @@ void MainWindow::refreshHeader() {
 }
 
 void MainWindow::refreshMessages() {
-    if (currentConversationId_.isEmpty()) { messages_->setHtml(""); return; }
+    if (currentConversationId_.isEmpty()) { messages_->setHistory(QString{}, QString{}); return; }
     QString html=QStringLiteral("<html><body style='font-family:sans-serif;background:#111318;color:#e9edf3;'>");
     for (const auto &m:conversations_.messages(currentConversationId_)) {
         const bool mine=m.senderId==identity_.userId;
@@ -489,7 +496,7 @@ void MainWindow::refreshMessages() {
                     .arg(align, bg, sender.toHtmlEscaped(), meta.toHtmlEscaped(), replyBlock, actions,
                          m.id.toHtmlEscaped(), body);
     }
-    html += "</body></html>"; messages_->setHtml(html); messages_->verticalScrollBar()->setValue(messages_->verticalScrollBar()->maximum());
+    html += "</body></html>"; messages_->setHistory(currentConversationId_, html);
 }
 
 void MainWindow::refreshRouteStatus() {
@@ -539,7 +546,7 @@ void MainWindow::openStealthMode() {
         top->addWidget(expandButton);
         layout->addLayout(top);
 
-        stealthMessages_ = new QTextBrowser;
+        stealthMessages_ = new ChatHistoryView;
         stealthMessages_->setObjectName(QStringLiteral("stealthMessages"));
         stealthMessages_->setOpenLinks(false);
         stealthMessages_->setOpenExternalLinks(false);
@@ -567,9 +574,9 @@ void MainWindow::openStealthMode() {
             if (currentConversationId_ != id) return;
             { const QSignalBlocker blocker(stealthMessageEdit_); stealthMessageEdit_->clear(); }
             cancelReply();
-            refreshMessages();
-            refreshStealthMode();
-            refreshConversations();
+            messages_->followLatest();
+            stealthMessages_->followLatest();
+            scheduleNetworkRefresh();
         });
         connect(stealthMessageEdit_, &QLineEdit::textChanged, stealthDialog_, [this](const QString &text) {
             if (!currentConversationId_.isEmpty()) conversations_.setConversationDraft(currentConversationId_, text);
@@ -632,8 +639,7 @@ void MainWindow::refreshStealthMode() {
     }
     if (all.isEmpty()) html += QCoreApplication::translate("EChat", "<div style='color:#9ca6b5;font-size:12px;'>Nessun messaggio ancora.</div>");
     html += QStringLiteral("</body></html>");
-    stealthMessages_->setHtml(html);
-    stealthMessages_->verticalScrollBar()->setValue(stealthMessages_->verticalScrollBar()->maximum());
+    stealthMessages_->setHistory(currentConversationId_, html);
 }
 
 void MainWindow::beginReply(const QString &messageId) {

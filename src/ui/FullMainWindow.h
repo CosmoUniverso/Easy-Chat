@@ -15,6 +15,7 @@ class QPoint;
 class QWidget;
 
 namespace ec {
+class ChatHistoryView;
 class BluetoothTransport;
 class ConversationManager;
 class CryptoEngine;
@@ -84,7 +85,7 @@ private:
     QListWidget *conversationList_ = nullptr;
     QListWidget *membersList_ = nullptr;
     QListWidget *transfersList_ = nullptr;
-    QTextBrowser *messages_ = nullptr;
+    ChatHistoryView *messages_ = nullptr;
     QLineEdit *messageEdit_ = nullptr;
     QLineEdit *searchEdit_ = nullptr;
     QComboBox *policyBox_ = nullptr;
