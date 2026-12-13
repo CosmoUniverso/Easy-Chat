@@ -131,7 +131,7 @@ jobs:
           # Qt ships optional SQL drivers that may depend on proprietary DB client
           # libraries not present on the runner. EChat only needs SQLite, so remove
           # Mimer's plugin before linuxdeploy scans all Qt SQL drivers.
-          find "${QT_ROOT_DIR:-$PWD/Qt}" -type f -name 'libqsqlmimer.so' -print -delete || true
+          find "$("$QMAKE" -query QT_INSTALL_PLUGINS)/sqldrivers" -maxdepth 1 -name "libqsql*.so" ! -name "libqsqlite.so" -print -delete
 
           tools/linuxdeploy-x86_64.AppImage \
             --appdir AppDir \
