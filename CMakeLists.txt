@@ -98,6 +98,8 @@ qt_add_executable(EChat
     src/app/PluginRuntime.h
     src/app/PluginRegistry.h
     src/app/PluginRegistry.cpp
+    src/ui/ComposerSend.h
+    src/ui/KnownBluetooth.h
     src/ui/DeviceDiscovery.h
     src/ui/DeviceDiscovery.cpp
     src/ui/MainWindow.h
@@ -152,6 +154,11 @@ endif()
 option(ECHAT_BUILD_TESTS "Build EChat self-tests" OFF)
 if (ECHAT_BUILD_TESTS)
     enable_testing()
+    qt_add_executable(EChatComposerSendSelfTest tests/ComposerSendSelfTest.cpp)
+    target_include_directories(EChatComposerSendSelfTest PRIVATE src)
+    target_link_libraries(EChatComposerSendSelfTest PRIVATE Qt6::Widgets)
+    add_test(NAME ComposerSend COMMAND EChatComposerSendSelfTest)
+    set_tests_properties(ComposerSend PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(EChatRelayWireSelfTest tests/RelayWireSelfTest.cpp)
     target_include_directories(EChatRelayWireSelfTest PRIVATE src)
     set_target_properties(EChatRelayWireSelfTest PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)

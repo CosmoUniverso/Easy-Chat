@@ -1,4 +1,6 @@
 #include "ui/DeviceDiscovery.h"
+#include "ui/ComposerSend.h"
+#include "ui/KnownBluetooth.h"
 #include <QCoreApplication>
 #include "ui/MainWindow.h"
 #include "core/ConversationManager.h"
@@ -198,21 +200,29 @@ MainWindow::MainWindow(const LocalIdentity &identity, CryptoEngine &crypto, Peer
     connect(groupButton, &QPushButton::clicked, this, &MainWindow::createGroup);
     connect(newChatButton, &QPushButton::clicked, this, &MainWindow::createDirectChat);
     connect(searchEdit_, &QLineEdit::textChanged, this, [this] { refreshConversations(); });
+    connect(policyBox_, &QComboBox::activated, this, [this](int) {
+        if (!currentConversationId_.isEmpty())
+            connectKnownBluetooth(conversations_.conversation(currentConversationId_), identity_.userId,
+                                  peers_, bluetooth_, selectedPolicy());
+    });
     connect(policyBox_, &QComboBox::currentIndexChanged, this, [this] {
         refreshRouteStatus();
         if (!currentConversationId_.isEmpty())
             conversations_.retryQueuedMessages(currentConversationId_, selectedPolicy());
     });
-    connect(sendButton, &QPushButton::clicked, this, [this] {
+    new ComposerSend(messageEdit_, sendButton, [this] {
         if (currentConversationId_.isEmpty()) return;
         const QString text = messageEdit_->text().trimmed();
         if (text.isEmpty()) return;
-        if (!conversations_.sendMessage(currentConversationId_, text, selectedPolicy(), replyToMessageId_)) return;
-        messageEdit_->clear();
+        const auto id = currentConversationId_;
+        if (!conversations_.sendMessage(id, text, selectedPolicy(), replyToMessageId_)) return;
+        conversations_.setConversationDraft(id, QString{});
+        if (currentConversationId_ != id) return;
+        { const QSignalBlocker blocker(messageEdit_); messageEdit_->clear(); }
         cancelReply();
         refreshMessages();
+        refreshConversations();
     });
-    connect(messageEdit_, &QLineEdit::returnPressed, sendButton, &QPushButton::click);
     connect(messageEdit_, &QLineEdit::textChanged, this, [this](const QString &text) {
         if (!currentConversationId_.isEmpty()) conversations_.setConversationDraft(currentConversationId_, text);
     });
@@ -353,6 +363,7 @@ TransportPolicy MainWindow::selectedPolicy() const {
 void MainWindow::refreshConversations() {
     const QString selected=currentConversationId_;
     const QString filter=searchEdit_?searchEdit_->text().trimmed():QString();
+    const QSignalBlocker selectionBlocker(conversationList_);
     conversationList_->clear();
     auto list=conversations_.conversations();
     std::sort(list.begin(), list.end(), [this](const Conversation &a,const Conversation &b){
@@ -518,6 +529,8 @@ void MainWindow::openStealthMode() {
         stealthTitle_->setObjectName(QStringLiteral("stealthTitle"));
         auto *expandButton = new QPushButton(QStringLiteral("↗"));
         expandButton->setObjectName(QStringLiteral("stealthExpand"));
+        expandButton->setAutoDefault(false);
+        expandButton->setDefault(false);
         expandButton->setToolTip(QCoreApplication::translate("EChat", "Torna alla finestra completa"));
         top->addWidget(stealthTitle_, 1);
         top->addWidget(expandButton);
@@ -541,18 +554,20 @@ void MainWindow::openStealthMode() {
         composer->addWidget(sendButton);
         layout->addLayout(composer);
 
-        auto sendCompact = [this] {
+        new ComposerSend(stealthMessageEdit_, sendButton, [this] {
             if (currentConversationId_.isEmpty() || !stealthMessageEdit_) return;
             const QString text = stealthMessageEdit_->text().trimmed();
             if (text.isEmpty()) return;
-            if (!conversations_.sendMessage(currentConversationId_, text, selectedPolicy(), replyToMessageId_)) return;
-            stealthMessageEdit_->clear();
+            const auto id = currentConversationId_;
+            if (!conversations_.sendMessage(id, text, selectedPolicy(), replyToMessageId_)) return;
+            conversations_.setConversationDraft(id, QString{});
+            if (currentConversationId_ != id) return;
+            { const QSignalBlocker blocker(stealthMessageEdit_); stealthMessageEdit_->clear(); }
             cancelReply();
             refreshMessages();
             refreshStealthMode();
-        };
-        connect(sendButton, &QPushButton::clicked, stealthDialog_, sendCompact);
-        connect(stealthMessageEdit_, &QLineEdit::returnPressed, stealthDialog_, sendCompact);
+            refreshConversations();
+        });
         connect(stealthMessageEdit_, &QLineEdit::textChanged, stealthDialog_, [this](const QString &text) {
             if (!currentConversationId_.isEmpty()) conversations_.setConversationDraft(currentConversationId_, text);
         });

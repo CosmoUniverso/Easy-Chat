@@ -1,4 +1,6 @@
 #include "ui/DeviceDiscovery.h"
+#include "ui/ComposerSend.h"
+#include "ui/KnownBluetooth.h"
 #include <QCoreApplication>
 #include "ui/FullMainWindow.h"
 
@@ -432,20 +434,28 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
         if (current) selectConversation(current->data(Qt::UserRole).toString());
     });
 
-    connect(sendButton, &QPushButton::clicked, this, [this] {
+    new ComposerSend(messageEdit_, sendButton, [this] {
         if (currentConversationId_.isEmpty()) return;
         const QString text = messageEdit_->text().trimmed();
         if (text.isEmpty()) return;
-        if (!conversations_.sendMessage(currentConversationId_, text, selectedPolicy(), replyToMessageId_)) return;
-        messageEdit_->clear();
+        const auto id = currentConversationId_;
+        if (!conversations_.sendMessage(id, text, selectedPolicy(), replyToMessageId_)) return;
+        conversations_.setConversationDraft(id, QString{});
+        if (currentConversationId_ != id) return;
+        { const QSignalBlocker blocker(messageEdit_); messageEdit_->clear(); }
         cancelReply();
         refreshMessages();
+        refreshConversations();
     });
-    connect(messageEdit_, &QLineEdit::returnPressed, sendButton, &QPushButton::click);
     connect(messageEdit_, &QLineEdit::textChanged, this, [this](const QString &text) {
         if (!currentConversationId_.isEmpty()) conversations_.setConversationDraft(currentConversationId_, text);
     });
 
+    connect(policyBox_, &QComboBox::activated, this, [this](int) {
+        if (!currentConversationId_.isEmpty())
+            connectKnownBluetooth(conversations_.conversation(currentConversationId_), identity_.userId,
+                                  peers_, bluetooth_, selectedPolicy());
+    });
     connect(policyBox_, &QComboBox::currentIndexChanged, this, [this] {
         refreshRouteStatus();
         if (!currentConversationId_.isEmpty())
@@ -610,6 +620,7 @@ void FullMainWindow::refreshConversations() {
     if (!conversationList_) return;
     const QString selected = currentConversationId_;
     const QString filter = searchEdit_ ? searchEdit_->text().trimmed() : QString();
+    const QSignalBlocker selectionBlocker(conversationList_);
     conversationList_->clear();
 
     auto list = conversations_.conversations();

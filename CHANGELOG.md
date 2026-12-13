@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0-dev4.2 (unreleased)
+
+- Shared composer submit guard for Light, Full and Stealth; ignore Enter auto-repeat and reentrant send signals.
+- Block list-selection signals on refresh and clear the persisted draft explicitly after successful send.
+- Reconnect known Bluetooth peers when Bluetooth-only/preferred is selected; bound pending attempts. First connection remains manual.
+- Add offscreen Qt composer regression test; cross-platform runtime validation pending.
+
 ## 0.12.0-dev4.1 (unreleased)
 
 - Shared Devices and connections dialog for Light and Full.

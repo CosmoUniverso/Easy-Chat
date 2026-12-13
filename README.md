@@ -1,6 +1,10 @@
 # EChat — Easy Chat
 
-EChat 0.12.0-dev4.1 is an offline-first desktop messenger prototype for **Windows 10/11 and Linux/Fedora**. It combines Bluetooth Classic/RFCOMM, LAN QUIC/TCP, recipient-specific E2EE, multi-hop relay and persistent retry/store-and-forward for intermittent networks.
+EChat 0.12.0-dev4.2 is an offline-first desktop messenger prototype for **Windows 10/11 and Linux/Fedora**. It combines Bluetooth Classic/RFCOMM, LAN QUIC/TCP, recipient-specific E2EE, multi-hop relay and persistent retry/store-and-forward for intermittent networks.
+
+## 0.12.0-dev4.2 — composer and Bluetooth reconnect
+
+Suppress held Enter and reentrant submission; keep conversation selection stable during list refresh. Selecting Bluetooth-only/preferred reconnects a previously known Bluetooth address. First Bluetooth pairing remains manual. See [field test notes](docs/FIELD_DEV4_2.md).
 
 ## 0.12.0-dev4.1 — device discovery
 
