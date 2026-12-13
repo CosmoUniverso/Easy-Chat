@@ -54,6 +54,7 @@ void Database::migrate() {
     execOrThrow(q, "CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, type INTEGER NOT NULL, name TEXT, member_ids TEXT NOT NULL, updated_at_ms INTEGER NOT NULL DEFAULT 0)");
     execOrThrow(q, "CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, sender_id TEXT NOT NULL, text TEXT NOT NULL, timestamp_ms INTEGER NOT NULL, state TEXT NOT NULL, reply_to_message_id TEXT NOT NULL DEFAULT '', edited_at_ms INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'text', file_transfer_id TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', file_mime_type TEXT NOT NULL DEFAULT '', file_size INTEGER NOT NULL DEFAULT 0, file_sha256 BLOB)");
     execOrThrow(q, "CREATE INDEX IF NOT EXISTS idx_messages_conversation_time ON messages(conversation_id,timestamp_ms)");
+    execOrThrow(q, "CREATE INDEX IF NOT EXISTS idx_messages_pending_view ON messages(conversation_id,state,timestamp_ms)");
     execOrThrow(q, "CREATE TABLE IF NOT EXISTS message_edits (message_id TEXT PRIMARY KEY, sender_id TEXT NOT NULL, conversation_id TEXT NOT NULL, text TEXT NOT NULL, edited_at_ms INTEGER NOT NULL)");
     execOrThrow(q, "CREATE TABLE IF NOT EXISTS file_transfers (transfer_id TEXT PRIMARY KEY, message_id TEXT NOT NULL, conversation_id TEXT NOT NULL, sender_id TEXT NOT NULL, direction INTEGER NOT NULL, file_name TEXT NOT NULL, mime_type TEXT NOT NULL DEFAULT '', file_size INTEGER NOT NULL, sha256 BLOB NOT NULL, chunk_size INTEGER NOT NULL, total_chunks INTEGER NOT NULL, local_path TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL)");
     execOrThrow(q, "CREATE INDEX IF NOT EXISTS idx_file_transfers_message ON file_transfers(message_id)");
@@ -70,6 +71,7 @@ void Database::migrate() {
     addColumnIfMissing("identity", "sign_secret_key", "BLOB");
     addColumnIfMissing("peers", "sign_public_key", "BLOB");
     addColumnIfMissing("peers", "fingerprint", "TEXT");
+    addColumnIfMissing("peers", "bluetooth_hint_address", "TEXT");
     addColumnIfMissing("conversations", "updated_at_ms", "INTEGER NOT NULL DEFAULT 0");
     addColumnIfMissing("messages", "reply_to_message_id", "TEXT NOT NULL DEFAULT ''");
     addColumnIfMissing("messages", "edited_at_ms", "INTEGER NOT NULL DEFAULT 0");
@@ -106,20 +108,23 @@ void Database::saveIdentity(const LocalIdentity &i) {
 
 void Database::upsertPeer(const Peer &p) {
     QSqlQuery q(db_);
-    q.prepare("INSERT OR REPLACE INTO peers(user_id,username,public_key,sign_public_key,fingerprint,bluetooth_address,lan_host,lan_port,relay_device_id) VALUES(?,?,?,?,?,?,?,?,?)");
+    q.prepare("INSERT OR REPLACE INTO peers(user_id,username,public_key,sign_public_key,fingerprint,bluetooth_address,lan_host,lan_port,relay_device_id,bluetooth_hint_address) VALUES(?,?,?,?,?,?,?,?,?,?)");
     q.addBindValue(p.userId); q.addBindValue(p.username); q.addBindValue(p.kxPublicKey); q.addBindValue(p.signingPublicKey);
-    q.addBindValue(p.identityFingerprint); q.addBindValue(p.bluetoothAddress); q.addBindValue(p.lanHost); q.addBindValue(p.lanPort); q.addBindValue(p.relayDeviceId);
+    q.addBindValue(p.identityFingerprint); q.addBindValue(p.bluetoothAddress); q.addBindValue(p.lanHost); q.addBindValue(p.lanPort); q.addBindValue(p.relayDeviceId); q.addBindValue(p.bluetoothHintAddress);
     if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
 }
 
 QList<Peer> Database::peers() const {
     QList<Peer> out;
-    QSqlQuery q("SELECT user_id,username,public_key,sign_public_key,fingerprint,bluetooth_address,lan_host,lan_port,relay_device_id FROM peers", db_);
+    QSqlQuery q("SELECT user_id,username,public_key,sign_public_key,fingerprint,bluetooth_address,lan_host,lan_port,relay_device_id,bluetooth_hint_address FROM peers", db_);
     while (q.next()) {
         Peer p;
         p.userId=q.value(0).toString(); p.username=q.value(1).toString(); p.kxPublicKey=q.value(2).toByteArray();
         p.signingPublicKey=q.value(3).toByteArray(); p.identityFingerprint=q.value(4).toString();
-        p.bluetoothAddress=q.value(5).toString(); p.lanHost=q.value(6).toString(); p.lanPort=q.value(7).toUInt(); p.relayDeviceId=q.value(8).toString();
+        p.bluetoothAddress=q.value(5).toString(); p.lanHost=q.value(6).toString(); p.lanPort=q.value(7).toUInt(); p.relayDeviceId=q.value(8).toString(); p.bluetoothHintAddress=q.value(9).toString();
+        // Addresses were learned through authenticated HELLOs; a persisted address
+        // is capability evidence, not live reachability.
+        p.connectivity.bluetoothCapable = !p.bluetoothAddress.isEmpty() || !p.bluetoothHintAddress.isEmpty();
         out.append(p);
     }
     return out;
@@ -201,7 +206,7 @@ bool Database::applyStoredMessageEdit(const QString &messageId, const QString &s
 }
 
 void Database::saveDelivery(const QString &messageId, const QString &recipientId, const QString &state, const QString &transport) {
-    QSqlQuery q(db_); q.prepare("INSERT OR REPLACE INTO deliveries(message_id,recipient_id,state,transport) VALUES(?,?,?,?)");
+    QSqlQuery q(db_); q.prepare("INSERT INTO deliveries(message_id,recipient_id,state,transport) VALUES(?,?,?,?) ON CONFLICT(message_id,recipient_id) DO UPDATE SET state=CASE WHEN deliveries.state='read' THEN deliveries.state ELSE excluded.state END,transport=excluded.transport");
     q.addBindValue(messageId); q.addBindValue(recipientId); q.addBindValue(state); q.addBindValue(transport);
     if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
 }
@@ -209,13 +214,38 @@ void Database::saveDelivery(const QString &messageId, const QString &recipientId
 void Database::updateDelivery(const QString &messageId, const QString &recipientId, const QString &state, const QString &transport) {
     QSqlQuery q(db_);
     if (transport.isEmpty()) {
-        q.prepare("UPDATE deliveries SET state=? WHERE message_id=? AND recipient_id=?");
+        q.prepare("UPDATE deliveries SET state=CASE WHEN state='read' THEN state ELSE ? END WHERE message_id=? AND recipient_id=?");
         q.addBindValue(state); q.addBindValue(messageId); q.addBindValue(recipientId);
     } else {
-        q.prepare("UPDATE deliveries SET state=?, transport=? WHERE message_id=? AND recipient_id=?");
+        q.prepare("UPDATE deliveries SET state=CASE WHEN state='read' THEN state ELSE ? END, transport=? WHERE message_id=? AND recipient_id=?");
         q.addBindValue(state); q.addBindValue(transport); q.addBindValue(messageId); q.addBindValue(recipientId);
     }
     q.exec();
+}
+
+bool Database::markDeliveryRead(const QString &messageId, const QString &recipientId) {
+    QSqlQuery q(db_);
+    q.prepare("UPDATE deliveries SET state='read' WHERE message_id=? AND recipient_id=?");
+    q.addBindValue(messageId); q.addBindValue(recipientId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+    return q.numRowsAffected() > 0;
+}
+
+QStringList Database::unviewedMessageIds(const QString &conversationId) const {
+    QStringList ids;
+    QSqlQuery q(db_);
+    q.prepare("SELECT id FROM messages WHERE conversation_id=? AND state='received-unviewed' AND kind='text' ORDER BY timestamp_ms,id");
+    q.addBindValue(conversationId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+    while (q.next()) ids << q.value(0).toString();
+    return ids;
+}
+
+void Database::markIncomingViewed(const QString &messageId) {
+    QSqlQuery q(db_);
+    q.prepare("UPDATE messages SET state='received' WHERE id=? AND state='received-unviewed'");
+    q.addBindValue(messageId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
 }
 
 QStringList Database::deliveryStates(const QString &messageId) const {
@@ -558,6 +588,18 @@ QList<OutboxEntry> Database::outboxEntries() const {
     return out;
 }
 
+void Database::wakeOutboxForRoute(const QString &targetId, TransportType route, qint64 nowMs) {
+    const auto only = route == TransportType::Bluetooth ? TransportPolicy::BluetoothOnly :
+                      route == TransportType::Lan ? TransportPolicy::LanOnly : TransportPolicy::InternetOnly;
+    QSqlQuery q(db_);
+    q.prepare("UPDATE outbox SET next_attempt_ms=? WHERE target_id=? AND next_attempt_ms>? AND expires_at_ms>? AND policy IN (?,?,?,?,?)");
+    q.addBindValue(nowMs); q.addBindValue(targetId); q.addBindValue(nowMs); q.addBindValue(nowMs);
+    for (auto policy : {only, TransportPolicy::Auto, TransportPolicy::PreferBluetooth,
+                        TransportPolicy::PreferLan, TransportPolicy::PreferInternet})
+        q.addBindValue(static_cast<int>(policy));
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+}
+
 void Database::updateOutboxRetry(const QString &id, qint64 nextAttemptMs, int attempts) {
     QSqlQuery q(db_); q.prepare("UPDATE outbox SET next_attempt_ms=?, attempts=? WHERE id=?");
     q.addBindValue(nextAttemptMs); q.addBindValue(attempts); q.addBindValue(id); q.exec();
@@ -572,6 +614,12 @@ void Database::updateOutboxPolicy(const QString &id, TransportPolicy policy, qin
 
 void Database::deleteOutbox(const QString &id) {
     QSqlQuery q(db_); q.prepare("DELETE FROM outbox WHERE id=?"); q.addBindValue(id); q.exec();
+}
+
+void Database::cancelReadReceipts() {
+    QSqlQuery q(db_);
+    q.prepare("DELETE FROM outbox WHERE kind='read-receipt'");
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
 }
 
 void Database::deleteOutboxFor(const QString &logicalId, const QString &targetId, const QString &kind) {

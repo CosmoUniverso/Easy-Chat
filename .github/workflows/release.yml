@@ -113,7 +113,12 @@ jobs:
 
       - name: Configure and build
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DECHAT_BUILD_TESTS=ON
+          git clone --depth 1 --branch v2.6.1 https://github.com/microsoft/msquic.git "$RUNNER_TEMP/msquic-headers"
+          MSQUIC_SO=$(dpkg -L libmsquic | grep -E '/libmsquic\.so\.2(\.[0-9]+)*$' | head -n 1)
+          test -f "$MSQUIC_SO"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DECHAT_BUILD_TESTS=ON \
+            -DMSQUIC_INCLUDE_DIR="$RUNNER_TEMP/msquic-headers/src/inc" -DMSQUIC_LIBRARY="$MSQUIC_SO"
+          grep -q "ECHAT_HAVE_MSQUIC=1" build/build.ninja
           cmake --build build
           ctest --test-dir build --output-on-failure
 

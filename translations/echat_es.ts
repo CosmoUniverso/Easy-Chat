@@ -851,7 +851,11 @@ La solicitud se cifrará y se volverá a intentar aunque un destinatario esté t
             <source>I dispositivi Bluetooth rilevati potrebbero non eseguire EChat. Associa prima i PC nel sistema operativo.</source>
             <translation>Es posible que los dispositivos Bluetooth detectados no ejecuten EChat. Empareja primero los equipos en el sistema operativo.</translation>
         </message>
-    </context>
+        <message><source>Connessioni</source><translation>Conexiones</translation></message>
+    <message><source>Ricerca Bluetooth automatica</source><translation>Búsqueda Bluetooth automática</translation></message>
+    <message><source>Conferme di lettura</source><translation>Confirmaciones de lectura</translation></message>
+    <message><source>QUIC (riavvio richiesto)</source><translation>QUIC (requiere reinicio)</translation></message>
+</context>
     <context>
         <name>Extensions</name>
         <message>

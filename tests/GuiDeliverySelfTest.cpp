@@ -9,6 +9,8 @@
 #include "ui/MainWindow.h"
 #include "ui/FullMainWindow.h"
 #include <QApplication>
+#include <QListWidget>
+#include <QAbstractItemModel>
 #include <QEventLoop>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -76,6 +78,9 @@ int main(int argc, char **argv) {
         settle();
     };
     receive(1,"single-");
+    check(b.unviewedMessageIds(id).size()==1, "receipt is pending until actually viewed");
+    light.confirmVisibleConversation(true); // Light is hidden; cannot emit a receipt.
+    check(b.unviewedMessageIds(id).size()==1, "hidden window cannot mark viewed");
     check(history->toPlainText().contains("single-0"), "single incoming visible");
     std::cerr << "GUI: starting 100-message burst" << std::endl;
     receive(100,"burst-");
@@ -94,10 +99,18 @@ int main(int argc, char **argv) {
     check(bar->value()==bar->maximum(), "return to bottom and keep following");
     int docChanges=0;
     const auto docConnection=QObject::connect(history->document(), &QTextDocument::contentsChanged, &full, [&] { ++docChanges; });
+    auto *chatList=full.findChild<QListWidget*>("fullConversationList");
+    check(chatList && chatList->count()==1, "chat list available");
+    int rowChanges=0;
+    auto countRows=[&](const QModelIndex &, int, int) { ++rowChanges; };
+    const auto inserted=QObject::connect(chatList->model(), &QAbstractItemModel::rowsInserted, &full, countRows);
+    const auto removed=QObject::connect(chatList->model(), &QAbstractItemModel::rowsRemoved, &full, countRows);
     // Peer identity and route refresh alone should not rebuild unchanged HTML.
     check(bp.updateFromHello("tcp|alice", TransportType::Lan, protocol::hello(alice)), "repeat known identity");
     settle();
     check(docChanges==0, "unchanged history not rebuilt");
+    check(rowChanges==0, "unchanged chat list not rebuilt");
+    QObject::disconnect(inserted); QObject::disconnect(removed);
     QObject::disconnect(docConnection);
     full.hide(); light.show(); light.activateConversation(id); settle();
     receive(1,"light-");

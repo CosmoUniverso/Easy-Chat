@@ -3,6 +3,7 @@
 #include "core/Protocol.h"
 #include "storage/Database.h"
 #include <QCryptographicHash>
+#include <QBluetoothAddress>
 
 namespace ec {
 namespace {
@@ -52,6 +53,7 @@ bool PeerManager::mergeIdentity(const QJsonObject &hello, Peer &p) {
     p.kxPublicKey = kxPk;
     p.identityFingerprint = fingerprint(signPk, kxPk);
 
+    p.connectivity.readReceiptsCapable = protocol::verifyHelloExtension(hello);
     const auto caps = hello.value("capabilities").toObject();
     p.connectivity.bluetoothCapable = caps.value("bluetooth").toBool();
     p.connectivity.lanCapable = caps.value("lan").toBool();
@@ -86,11 +88,17 @@ bool PeerManager::updateFromHello(const QString &transportPeerKey,
     switch (transport) {
     case TransportType::Bluetooth:
         p.bluetoothAddress = transportPeerKey;
+        p.bluetoothHintAddress = transportPeerKey;
         p.connectivity.bluetoothReachable = true;
         p.connectivity.bluetoothLastSeen = now;
         break;
     case TransportType::Lan:
         p.lanHost = lanHostFromTransportKey(transportPeerKey);
+        // Only accept a direct LAN address advertisement signed by this identity.
+        if (p.connectivity.readReceiptsCapable && p.connectivity.bluetoothCapable) {
+            const QBluetoothAddress address(hello.value("extensionBluetoothAddress").toString());
+            if (!address.isNull()) p.bluetoothHintAddress = address.toString();
+        }
         p.connectivity.lanReachable = true;
         p.connectivity.lanLastSeen = now;
         break;

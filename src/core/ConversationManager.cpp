@@ -118,7 +118,7 @@ QString ConversationManager::deliveryIndicator(const QString &messageId) const {
     bool sent = false;
     bool pending = false;
     for (const auto &state : states) {
-        if (state == QStringLiteral("delivered")) ++delivered;
+        if (state == QStringLiteral("delivered") || state == QStringLiteral("read")) ++delivered;
         else if (state == QStringLiteral("sent")) sent = true;
         else if (state.startsWith(QStringLiteral("pending"))) pending = true;
     }
@@ -127,6 +127,55 @@ QString ConversationManager::deliveryIndicator(const QString &messageId) const {
     if (sent) return QStringLiteral("✓");
     if (pending) return QStringLiteral("…");
     return QStringLiteral("!");
+}
+
+bool ConversationManager::allRecipientsRead(const QString &messageId) const {
+    const auto states = db_.deliveryStates(messageId);
+    if (states.isEmpty()) return false;
+    for (const auto &state : states) if (state != QStringLiteral("read")) return false;
+    return true;
+}
+
+void ConversationManager::setReadReceiptsEnabled(bool enabled) {
+    readReceiptsEnabled_ = enabled;
+    if (!enabled) {
+        db_.cancelReadReceipts();
+        emit reliabilityStateChanged();
+    }
+}
+
+void ConversationManager::markConversationViewed(const QString &conversationId, TransportPolicy policy, bool receiptsEnabled) {
+    if (!conversations_.contains(conversationId)) return;
+    const auto ids = db_.unviewedMessageIds(conversationId);
+    const auto c = conversations_.value(conversationId);
+    bool queued = false;
+    for (const auto &messageId : ids) {
+        const auto m = db_.messageById(messageId);
+        if (m.id.isEmpty() || m.senderId == identity_.userId) continue;
+        if (!receiptsEnabled || !readReceiptsEnabled_ || !peers_.hasPeer(m.senderId) || !peers_.peer(m.senderId).connectivity.readReceiptsCapable) {
+            db_.markIncomingViewed(m.id);
+            continue;
+        }
+        const auto peer = peers_.peer(m.senderId);
+        const auto id = protocol::readReceiptId(m.id, identity_.userId);
+        if (!db_.deliveryStates(id).isEmpty()) { db_.markIncomingViewed(m.id); continue; }
+        Message receipt;
+        receipt.id = id; receipt.conversationId = c.id; receipt.senderId = identity_.userId;
+        receipt.kind = QStringLiteral("read-receipt"); receipt.targetMessageId = m.id;
+        receipt.conversationType = c.type; receipt.conversationMembers = c.memberIds;
+        receipt.timestampMs = QDateTime::currentMSecsSinceEpoch();
+        try {
+            auto object = protocol::encryptedMessage(crypto_.encryptFor(receipt, identity_, peer));
+            // Older v6 clients ignore this frame type instead of treating it as text.
+            object["type"] = QStringLiteral("read-receipt");
+            queueOutbound(peer.userId, object, policy, QStringLiteral("read-receipt"), id, receipt.timestampMs);
+            db_.saveDelivery(id, peer.userId, QStringLiteral("pending-retry"));
+            db_.markIncomingViewed(m.id);
+            queued = true;
+        } catch (const std::exception &e) { emit protocolError(QString::fromUtf8(e.what())); }
+    }
+    if (queued) QTimer::singleShot(0, this, &ConversationManager::retryPersistentQueues);
+    markConversationRead(conversationId);
 }
 
 QString ConversationManager::reliabilitySummary() const {
@@ -1061,6 +1110,7 @@ void ConversationManager::handleObject(TransportType type, const QString &transp
         }
         db_.updateDelivery(messageId, from, QStringLiteral("delivered"));
         db_.deleteOutboxFor(messageId, from, QStringLiteral("message"));
+        db_.deleteOutboxFor(messageId, from, QStringLiteral("read-receipt"));
         const QString transferId = db_.fileTransferForChunkMessage(messageId);
         if (!transferId.isEmpty()) {
             updateOutgoingFileState(transferId);
@@ -1070,7 +1120,7 @@ void ConversationManager::handleObject(TransportType type, const QString &transp
         emit reliabilityStateChanged();
         return;
     }
-    if (kind != "message") return;
+    if (kind != "message" && kind != "read-receipt") return;
 
     EncryptedEnvelope e;
     e.cryptoVersion = object.value("cryptoVersion").toInt();
@@ -1091,6 +1141,20 @@ void ConversationManager::handleObject(TransportType type, const QString &transp
         return;
     }
     if (message.id != e.messageId || message.conversationId != e.conversationId || message.senderId != e.senderId) return;
+
+    if (kind == "read-receipt") {
+        if (message.kind != QStringLiteral("read-receipt") || message.targetMessageId.isEmpty() ||
+            message.id != protocol::readReceiptId(message.targetMessageId, message.senderId)) return;
+        const auto original = db_.messageById(message.targetMessageId);
+        if (original.id.isEmpty() || original.senderId != identity_.userId || original.kind != QStringLiteral("text") ||
+            original.conversationId != message.conversationId) return;
+        if (!db_.markDeliveryRead(original.id, message.senderId)) return;
+        db_.deleteOutboxFor(original.id, message.senderId, QStringLiteral("message"));
+        emit messageUpdated(original);
+        emit reliabilityStateChanged();
+        acknowledgeMessage(message, sender);
+        return;
+    }
 
     if (message.kind == QStringLiteral("delete")) {
         if (message.targetMessageId.isEmpty()) return;
@@ -1196,7 +1260,7 @@ void ConversationManager::handleObject(TransportType type, const QString &transp
     const QString tombstoneSender = db_.messageTombstoneSender(message.id);
     if (tombstoneSender.isEmpty() || tombstoneSender != message.senderId) {
         if (!db_.hasMessage(message.id)) {
-            db_.saveMessage(message, QStringLiteral("received"));
+            db_.saveMessage(message, QStringLiteral("received-unviewed"));
             db_.applyStoredMessageEdit(message.id, message.senderId, message.conversationId);
             db_.incrementConversationUnread(message.conversationId);
             emit conversationLocalStateChanged(message.conversationId);
@@ -1363,9 +1427,10 @@ bool ConversationManager::adoptPolicyForQueuedMessages(const QString &conversati
     for (const auto &entry : db_.outboxEntries()) {
         // ACKs use Auto deliberately; only encrypted message/control envelopes
         // inherit the conversation's newly selected transport policy.
-        if (entry.kind != QStringLiteral("message")) continue;
+        if (entry.kind != QStringLiteral("message") && entry.kind != QStringLiteral("read-receipt")) continue;
         const QJsonObject object = objectFromBytes(entry.payload);
-        if (object.isEmpty() || object.value("type").toString() != QStringLiteral("message")) continue;
+        if (object.isEmpty() || (object.value("type").toString() != QStringLiteral("message") &&
+            object.value("type").toString() != QStringLiteral("read-receipt"))) continue;
         if (object.value("conversationId").toString() != conversationId) continue;
         TransportPolicy effective = policy;
         const bool filePayload = !db_.fileTransferForChunkMessage(entry.logicalId).isEmpty() ||
@@ -1387,9 +1452,24 @@ void ConversationManager::retryQueuedMessages(const QString &conversationId, Tra
     QTimer::singleShot(0, this, &ConversationManager::retryPersistentQueues);
 }
 
+void ConversationManager::wakeNewlyReachablePeers() {
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (const auto &peer : peers_.peers()) {
+        if (peer.userId == identity_.userId) continue;
+        const auto routes = transports_.routesFor(peer);
+        const int mask = (routes.bluetooth ? 1 : 0) | (routes.lan ? 2 : 0) | (routes.internet ? 4 : 0);
+        const int gained = mask & ~previousRouteMasks_.value(peer.userId, 0);
+        previousRouteMasks_.insert(peer.userId, mask);
+        if (gained & 1) db_.wakeOutboxForRoute(peer.userId, TransportType::Bluetooth, now);
+        if (gained & 2) db_.wakeOutboxForRoute(peer.userId, TransportType::Lan, now);
+        if (gained & 4) db_.wakeOutboxForRoute(peer.userId, TransportType::Internet, now);
+    }
+}
+
 void ConversationManager::retryPersistentQueues() {
     if (retrying_) return;
     retrying_ = true;
+    wakeNewlyReachablePeers();
     retryOutbox();
     retryRelaySpool();
     retrying_ = false;
@@ -1398,6 +1478,7 @@ void ConversationManager::retryPersistentQueues() {
 void ConversationManager::retryOutbox() {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     for (const auto &entry : db_.dueOutbox(now, RetryBatchSize)) {
+        if (!readReceiptsEnabled_ && entry.kind == QStringLiteral("read-receipt")) { db_.deleteOutbox(entry.id); continue; }
         if (entry.expiresAtMs <= now) {
             if (entry.kind == QStringLiteral("message")) {
                 db_.updateDelivery(entry.logicalId, entry.targetId, QStringLiteral("expired"));
@@ -1428,7 +1509,7 @@ void ConversationManager::retryOutbox() {
         // A successful socket write is not delivery. On alternate Auto retries,
         // try/reconnect known Bluetooth first even if a stale LAN still looks live.
         const auto retryPolicy = entry.policy == TransportPolicy::Auto && entry.attempts % 2 == 1 &&
-            peer.connectivity.bluetoothCapable && !peer.bluetoothAddress.isEmpty()
+            peer.connectivity.bluetoothCapable && (!peer.bluetoothAddress.isEmpty() || !peer.bluetoothHintAddress.isEmpty())
             ? TransportPolicy::PreferBluetooth : entry.policy;
         const bool sent = sendObjectToPeer(peer, object, retryPolicy, &route);
         const int attempts = entry.attempts + 1;

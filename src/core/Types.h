@@ -33,6 +33,7 @@ struct LocalIdentity {
 };
 
 struct PeerConnectivity {
+    bool readReceiptsCapable = false; // authenticated HELLO extension, refreshed on reconnect
     bool bluetoothCapable = false;
     bool bluetoothReachable = false;
     bool lanCapable = false;
@@ -53,7 +54,8 @@ struct Peer {
     QByteArray kxPublicKey;
     QByteArray signingPublicKey;
     QString identityFingerprint;
-    QString bluetoothAddress;
+    QString bluetoothAddress; // learned from authenticated RFCOMM HELLO
+    QString bluetoothHintAddress; // signed LAN hint, not proof of an open/authenticated route
     QString lanHost;
     quint16 lanPort = 0;
     QString relayDeviceId;

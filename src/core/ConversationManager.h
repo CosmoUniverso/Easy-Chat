@@ -49,6 +49,9 @@ public:
     bool relayPossible(const QString &targetPeerId,
                        TransportPolicy policy = TransportPolicy::Auto) const;
     QString deliveryIndicator(const QString &messageId) const;
+    bool allRecipientsRead(const QString &messageId) const;
+    void markConversationViewed(const QString &conversationId, TransportPolicy policy, bool receiptsEnabled);
+    void setReadReceiptsEnabled(bool enabled);
     QString reliabilitySummary() const;
 
     bool conversationPinned(const QString &conversationId) const;
@@ -95,6 +98,7 @@ private:
                        const QString &kind, const QString &logicalId, qint64 firstAttemptMs);
     bool adoptPolicyForQueuedMessages(const QString &conversationId, TransportPolicy policy, qint64 nowMs);
     void retryPersistentQueues();
+    void wakeNewlyReachablePeers();
     void retryOutbox();
     void retryRelaySpool();
     void materializePendingPeerDeliveries(const QString &peerId);
@@ -120,9 +124,11 @@ private:
     QHash<QString, Conversation> conversations_;
     QHash<QString, QByteArray> receiveBuffers_;
     QHash<QString, qint64> seenPackets_;
+    QHash<QString, int> previousRouteMasks_;
     QTimer meshAnnounceTimer_;
     QTimer retryTimer_;
     bool retrying_ = false;
+    bool readReceiptsEnabled_ = true;
 };
 
 } // namespace ec

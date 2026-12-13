@@ -58,6 +58,8 @@ public:
         });
     }
 
+    bool readyAtBottom(const QString &id) const { return !renderPending_ && !bottomPending_ && renderedKey_ == id && nearBottom(); }
+
     void followLatest() { following_ = true; queueBottom(); }
     void jumpToMessage(const QString &anchor) { following_ = false; scrollToAnchor(anchor); }
 

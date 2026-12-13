@@ -851,7 +851,11 @@ La richiesta verra' cifrata e ritentata anche se un destinatario e' temporaneame
             <source>I dispositivi Bluetooth rilevati potrebbero non eseguire EChat. Associa prima i PC nel sistema operativo.</source>
             <translation>检测到的蓝牙设备可能未运行 EChat。请先在系统设置中配对电脑。</translation>
         </message>
-    </context>
+        <message><source>Connessioni</source><translation>连接</translation></message>
+    <message><source>Ricerca Bluetooth automatica</source><translation>自动蓝牙发现</translation></message>
+    <message><source>Conferme di lettura</source><translation>已读回执</translation></message>
+    <message><source>QUIC (riavvio richiesto)</source><translation>QUIC（需要重启）</translation></message>
+</context>
     <context>
         <name>Extensions</name>
         <message>

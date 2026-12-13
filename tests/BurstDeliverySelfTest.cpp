@@ -5,6 +5,8 @@
 #include "storage/Database.h"
 #include "transport/TransportManager.h"
 #include <QCoreApplication>
+#include <QEventLoop>
+#include <QTimer>
 #include <QTemporaryDir>
 #include <QSet>
 #include <iostream>
@@ -48,12 +50,17 @@ int main(int argc, char **argv) {
     check(a.outboxCount()==count && b.messages(id).isEmpty(),"durable offline backlog");
     int received=0;
     QObject::connect(&bc,&ConversationManager::messageAdded,&app,[&](const Message &m){if(m.senderId==alice.userId)++received;});
+    // Reconnection must wake backoff without another send or policy change.
+    const auto now=QDateTime::currentMSecsSinceEpoch();
+    for (const auto &entry : a.outboxEntries())
+        a.updateOutboxRetry(entry.id, now+60000, 5);
+    { QEventLoop offlineLoop; QTimer::singleShot(2500, &offlineLoop, &QEventLoop::quit); offlineLoop.exec(); }
+    check(a.outboxCount()==count && al.output.isEmpty(), "backoff stays queued while offline");
     al.online=bl.online=true;
     QByteArray replay;
     // Deliver in two or more bounded retry batches, then replay the same ciphertexts.
     for(int round=0;round<4 && a.outboxCount()>0;++round) {
-        ac.retryQueuedMessages(id,TransportPolicy::LanOnly);
-        QCoreApplication::processEvents();
+        QEventLoop loop; QTimer::singleShot(2500, &loop, &QEventLoop::quit); loop.exec();
         const auto batch=al.take(); check(!batch.isEmpty(),"queued messages sent after reconnect");
         replay+=batch;
         for(qsizetype offset=0;offset<batch.size();offset+=137)
@@ -70,5 +77,5 @@ int main(int argc, char **argv) {
     al.receive("tcp|bob",bl.take());
     check(a.outboxCount()==0,"duplicate ACKs safe");
     at.stopAll();bt.stopAll();
-    std::cout << "100 offline messages, fragmented reception, signed ACKs and replay passed\n";
+    std::cout << "100 offline messages, automatic reconnect wake, fragmented reception, signed ACKs and replay passed\n";
 }

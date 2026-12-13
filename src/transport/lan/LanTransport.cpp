@@ -6,10 +6,18 @@
 #include <QJsonObject>
 #include <QNetworkDatagram>
 #include <QNetworkInterface>
+#include <QBluetoothLocalDevice>
 #include <QtGlobal>
 
 namespace ec {
 namespace {
+QString localBluetoothAddress() {
+    const auto adapters = QBluetoothLocalDevice::allDevices();
+    if (adapters.isEmpty()) return {};
+    QBluetoothLocalDevice local(adapters.first().address());
+    if (!local.isValid() || local.hostMode() == QBluetoothLocalDevice::HostPoweredOff) return {};
+    return local.address().toString();
+}
 bool activeLocalAddress(const QHostAddress &address) {
     if (address.isNull()) return false;
     for (const auto &iface : QNetworkInterface::allInterfaces()) {
@@ -247,12 +255,12 @@ void LanTransport::attachTcpSocket(QTcpSocket *socket) {
 
 void LanTransport::sendTcpHello(QTcpSocket *socket) {
     if (!socket || identity_.userId.isEmpty()) return;
-    socket->write(protocol::frame(protocol::hello(identity_)));
+    socket->write(protocol::frame(protocol::hello(identity_, localBluetoothAddress())));
 }
 
 void LanTransport::sendQuicHello(const QString &host) {
     if (identity_.userId.isEmpty() || host.isEmpty()) return;
-    quic_.send(host, protocol::frame(protocol::hello(identity_)));
+    quic_.send(host, protocol::frame(protocol::hello(identity_, localBluetoothAddress())));
     emit statusMessage(QCoreApplication::translate("EChat", "LAN QUIC connesso: %1").arg(host));
 }
 

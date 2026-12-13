@@ -34,6 +34,9 @@ public:
     void updateDelivery(const QString &messageId, const QString &recipientId,
                         const QString &state, const QString &transport = {});
     QStringList deliveryStates(const QString &messageId) const;
+    bool markDeliveryRead(const QString &messageId, const QString &recipientId);
+    QStringList unviewedMessageIds(const QString &conversationId) const;
+    void markIncomingViewed(const QString &messageId);
     QStringList pendingPeerMessageIds(const QString &recipientId, const QString &senderId) const;
     bool hasMessage(const QString &messageId) const;
     QList<Message> messages(const QString &conversationId) const;
@@ -74,9 +77,11 @@ public:
     void saveOutbox(const OutboxEntry &entry);
     QList<OutboxEntry> dueOutbox(qint64 nowMs, int limit = 64) const;
     QList<OutboxEntry> outboxEntries() const;
+    void wakeOutboxForRoute(const QString &targetId, TransportType route, qint64 nowMs);
     void updateOutboxRetry(const QString &id, qint64 nextAttemptMs, int attempts);
     void updateOutboxPolicy(const QString &id, TransportPolicy policy, qint64 nextAttemptMs, int attempts = 0);
     void deleteOutbox(const QString &id);
+    void cancelReadReceipts();
     void deleteOutboxFor(const QString &logicalId, const QString &targetId, const QString &kind);
     int outboxCount() const;
 

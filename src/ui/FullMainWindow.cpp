@@ -1,7 +1,9 @@
+#include "ui/ConversationListView.h"
 #include "ui/DeviceDiscovery.h"
 #include "ui/ComposerSend.h"
 #include "ui/ChatHistoryView.h"
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include "ui/FullMainWindow.h"
 
 #include "core/ConversationManager.h"
@@ -482,9 +484,7 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
         scheduleNetworkRefresh();
     });
     connect(&conversations_, &ConversationManager::messageAdded, this, [this](const Message &message) {
-        if (message.conversationId == currentConversationId_ && isVisible()) {
-            conversations_.markConversationRead(message.conversationId);
-        }
+        Q_UNUSED(message);
         scheduleNetworkRefresh();
     });
     connect(&conversations_, &ConversationManager::messageUpdated, this, [this](const Message &) {
@@ -619,8 +619,7 @@ void FullMainWindow::refreshConversations() {
     if (!conversationList_) return;
     const QString selected = currentConversationId_;
     const QString filter = searchEdit_ ? searchEdit_->text().trimmed() : QString();
-    const QSignalBlocker selectionBlocker(conversationList_);
-    conversationList_->clear();
+    QList<ConversationRow> rows;
 
     auto list = conversations_.conversations();
     std::sort(list.begin(), list.end(), [this](const Conversation &a, const Conversation &b) {
@@ -679,10 +678,8 @@ void FullMainWindow::refreshConversations() {
         const QString pinPrefix = pinned ? QStringLiteral("★ ") : QString();
         const QString unreadSuffix = unread > 0 ? QStringLiteral("  [%1]").arg(unread) : QString();
         const QString timeSuffix = timeText.isEmpty() ? QString() : QStringLiteral("   %1").arg(timeText);
-        auto *item = new QListWidgetItem(QStringLiteral("%1%2%3%4\n   %5%6")
-                                             .arg(pinPrefix, kindPrefix, title, unreadSuffix, preview, timeSuffix),
-                                         conversationList_);
-        item->setData(Qt::UserRole, conversation.id);
+        const QString rowText = QStringLiteral("%1%2%3%4\n   %5%6")
+            .arg(pinPrefix, kindPrefix, title, unreadSuffix, preview, timeSuffix);
         QString routeTip;
         if (conversation.type == ConversationType::Direct) {
             for (const auto &id : conversation.memberIds) {
@@ -691,11 +688,10 @@ void FullMainWindow::refreshConversations() {
                 break;
             }
         }
-        item->setToolTip(QStringLiteral("%1%2").arg(conversation.id,
-                         routeTip.isEmpty() ? QString() : QStringLiteral("\nRoute: %1").arg(routeTip)));
-        if (unread > 0) item->setData(Qt::UserRole + 1, unread);
-        if (conversation.id == selected) conversationList_->setCurrentItem(item);
+        rows.append({conversation.id, rowText, QStringLiteral("%1%2").arg(conversation.id,
+                         routeTip.isEmpty() ? QString() : QStringLiteral("\nRoute: %1").arg(routeTip)), unread});
     }
+    reconcileConversationRows(conversationList_, rows, selected);
 }
 
 void FullMainWindow::openConversationContextMenu(const QPoint &pos) {
@@ -726,6 +722,12 @@ void FullMainWindow::loadDraftForCurrentConversation() {
     messageEdit_->setText(currentConversationId_.isEmpty() ? QString{} : conversations_.conversationDraft(currentConversationId_));
 }
 
+void FullMainWindow::confirmVisibleConversation(bool receiptsEnabled) {
+    if (QGuiApplication::applicationState() != Qt::ApplicationActive || currentConversationId_.isEmpty() || networkRefreshPending_) return;
+    if (isVisible() && !isMinimized() && isActiveWindow() && messages_->readyAtBottom(currentConversationId_))
+        conversations_.markConversationViewed(currentConversationId_, selectedPolicy(), receiptsEnabled);
+}
+
 void FullMainWindow::activateConversation(const QString &id) {
     if (id.isEmpty()) return;
     selectConversation(id);
@@ -734,7 +736,6 @@ void FullMainWindow::activateConversation(const QString &id) {
 void FullMainWindow::selectConversation(const QString &id) {
     if (id != currentConversationId_) cancelReply();
     currentConversationId_ = id;
-    conversations_.markConversationRead(id);
     loadDraftForCurrentConversation();
     refreshHeader();
     refreshMessages();
@@ -803,7 +804,10 @@ void FullMainWindow::refreshMessages() {
         const QString time = when.toString(QStringLiteral("HH:mm"));
         const QString delivery = mine ? conversations_.deliveryIndicator(message.id) : QString();
         QString meta = delivery.isEmpty() ? time : QStringLiteral("%1 · %2").arg(time).arg(delivery);
+        const bool read = mine && conversations_.allRecipientsRead(message.id);
         if (message.editedAtMs > 0) meta += QCoreApplication::translate("EChat", " · modificato");
+        QString metaHtml = meta.toHtmlEscaped();
+        if (read) metaHtml.replace(delivery.toHtmlEscaped(), QStringLiteral("<span style='color:#63d8ff;'>%1</span>").arg(delivery.toHtmlEscaped()));
         const QString align = mine ? QStringLiteral("right") : QStringLiteral("left");
         const QString background = mine ? QStringLiteral("#384997") : QStringLiteral("#20242c");
         const QString border = mine ? QStringLiteral("#4d5fb6") : QStringLiteral("#2f3540");
@@ -872,7 +876,7 @@ void FullMainWindow::refreshMessages() {
                     "<div style='font-size:10px;color:#b2bbc9;margin-bottom:4px;'><b>%4</b> · %5%6</div>"
                     "%7<div style='font-size:14px;line-height:1.35;'>%9</div>"
                     "</div></div>")
-                    .arg(align, background, border, sender.toHtmlEscaped(), meta.toHtmlEscaped(), actions,
+                    .arg(align, background, border, sender.toHtmlEscaped(), metaHtml, actions,
                          replyBlock, message.id.toHtmlEscaped(), body);
     }
     if (items.isEmpty()) {

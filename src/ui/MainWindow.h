@@ -33,6 +33,7 @@ public:
 
     QString currentConversationId() const { return currentConversationId_; }
     void activateConversation(const QString &id);
+    void confirmVisibleConversation(bool receiptsEnabled);
 
 signals:
     void requestFullMode(const QString &conversationId);

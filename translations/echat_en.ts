@@ -851,7 +851,11 @@ The request will be encrypted and retried even if a recipient is temporarily off
             <source>I dispositivi Bluetooth rilevati potrebbero non eseguire EChat. Associa prima i PC nel sistema operativo.</source>
             <translation>Detected Bluetooth devices may not be running EChat. Pair the PCs in the operating system first.</translation>
         </message>
-    </context>
+        <message><source>Connessioni</source><translation>Connections</translation></message>
+    <message><source>Ricerca Bluetooth automatica</source><translation>Automatic Bluetooth discovery</translation></message>
+    <message><source>Conferme di lettura</source><translation>Read receipts</translation></message>
+    <message><source>QUIC (riavvio richiesto)</source><translation>QUIC (restart required)</translation></message>
+</context>
     <context>
         <name>Extensions</name>
         <message>

@@ -13,7 +13,9 @@ constexpr int ProtocolVersion = 6;
 QByteArray frame(const QJsonObject &object);
 QList<QJsonObject> consume(QByteArray &buffer);
 
-QJsonObject hello(const LocalIdentity &identity);
+QJsonObject hello(const LocalIdentity &identity, const QString &bluetoothAddress = {});
+bool verifyHelloExtension(const QJsonObject &object);
+QString readReceiptId(const QString &messageId, const QString &readerId);
 bool verifyHello(const QJsonObject &object);
 QJsonObject encryptedMessage(const EncryptedEnvelope &envelope);
 QJsonObject ack(const QString &messageId, const LocalIdentity &identity);

@@ -29,6 +29,15 @@
 #include <QStandardPaths>
 #include <QSettings>
 #include <QTimer>
+#include <QMenuBar>
+#ifdef Q_OS_LINUX
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QDBusConnection>
+#include <QVariantMap>
+#include <QDebug>
+#endif
 #include <memory>
 
 
@@ -38,9 +47,19 @@ int main(int argc, char *argv[]) {
     QApplication::setApplicationName("EC");
     const QString legacyDataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     QApplication::setApplicationName("EChat");
-    QApplication::setApplicationVersion("0.12.0-dev4.5");
+    QApplication::setApplicationVersion("0.12.0-dev4.7");
     QSettings settings;
     const auto args = app.arguments();
+#ifdef Q_OS_LINUX
+    constexpr bool defaultQuic = false; // new Linux QUIC packaging needs hardware qualification
+#else
+    constexpr bool defaultQuic = true;
+#endif
+    if (!qEnvironmentVariableIsSet("ECHAT_DISABLE_QUIC")) {
+        const bool enabled = args.contains("--enable-quic") ||
+            (!args.contains("--disable-quic") && settings.value("network/quicEnabled", defaultQuic).toBool());
+        qputenv("ECHAT_DISABLE_QUIC", enabled ? "0" : "1");
+    }
     const QString pluginRoot = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/plugins";
     QDir().mkpath(pluginRoot);
     const ec::PluginRegistry plugins(pluginRoot, ec::Localization::builtinChoices(), !args.contains("--safe-mode"));
@@ -87,6 +106,7 @@ int main(int argc, char *argv[]) {
 
         ec::PluginRuntime pluginRuntime;
         ec::ConversationManager conversations(db, crypto, peers, transports, identity);
+        conversations.setReadReceiptsEnabled(settings.value("privacy/readReceipts", true).toBool());
         for (const auto &p : plugins.plugins()) {
             if (p.kind != "counter") continue;
             ec::PluginEvent event;
@@ -108,6 +128,62 @@ int main(int argc, char *argv[]) {
 
         ec::addExtensionMenu(lightWindow, settings, plugins, pluginRuntime);
         ec::addExtensionMenu(fullWindow, settings, plugins, pluginRuntime);
+        bluetooth.setAutomaticDiscovery(settings.value("network/bluetoothAutoDiscovery", true).toBool());
+        QObject::connect(&peers, &ec::PeerManager::peerUpdated, &app, [&](const ec::Peer &peer) {
+            // Defer hardware calls outside the HELLO/database signal stack.
+            const auto id = peer.userId;
+            QTimer::singleShot(0, &bluetooth, [&, id] {
+                if (peers.hasPeer(id)) bluetooth.requestAutomaticConnection(peers.peer(id));
+            });
+        });
+        auto addNetworkSettings = [&](QMainWindow &window) {
+            auto *menu = window.menuBar()->addMenu(QCoreApplication::translate("EChat", "Connessioni"));
+            auto *automatic = menu->addAction(QCoreApplication::translate("EChat", "Ricerca Bluetooth automatica"));
+            automatic->setCheckable(true); automatic->setChecked(settings.value("network/bluetoothAutoDiscovery", true).toBool());
+            QObject::connect(automatic, &QAction::toggled, &window, [&](bool on) {
+                settings.setValue("network/bluetoothAutoDiscovery", on); bluetooth.setAutomaticDiscovery(on);
+            });
+            auto *notificationsEnabled = menu->addAction(QCoreApplication::translate("EChat", "Notifiche desktop"));
+            notificationsEnabled->setCheckable(true); notificationsEnabled->setChecked(settings.value("notifications/enabled", true).toBool());
+            QObject::connect(notificationsEnabled, &QAction::toggled, &window, [&](bool on) { settings.setValue("notifications/enabled", on); });
+            auto *quic = menu->addAction(QCoreApplication::translate("EChat", "QUIC (riavvio richiesto)"));
+            quic->setCheckable(true); quic->setChecked(settings.value("network/quicEnabled", defaultQuic).toBool());
+            QObject::connect(quic, &QAction::toggled, &window, [&](bool on) { settings.setValue("network/quicEnabled", on); });
+            auto *receipts = menu->addAction(QCoreApplication::translate("EChat", "Conferme di lettura"));
+            receipts->setCheckable(true); receipts->setChecked(settings.value("privacy/readReceipts", true).toBool());
+            QObject::connect(receipts, &QAction::toggled, &window, [&](bool on) { settings.setValue("privacy/readReceipts", on); conversations.setReadReceiptsEnabled(on); });
+            QObject::connect(menu, &QMenu::aboutToShow, &window, [&, automatic, receipts, notificationsEnabled, quic] {
+                quic->setChecked(settings.value("network/quicEnabled", defaultQuic).toBool());
+                notificationsEnabled->setChecked(settings.value("notifications/enabled", true).toBool());
+                automatic->setChecked(settings.value("network/bluetoothAutoDiscovery", true).toBool());
+                receipts->setChecked(settings.value("privacy/readReceipts", true).toBool());
+            });
+        };
+        addNetworkSettings(lightWindow); addNetworkSettings(fullWindow);
+        QTimer viewedTimer;
+        viewedTimer.setInterval(500);
+        QObject::connect(&viewedTimer, &QTimer::timeout, &app, [&] {
+            const bool enabled = settings.value("privacy/readReceipts", true).toBool();
+            lightWindow.confirmVisibleConversation(enabled); fullWindow.confirmVisibleConversation(enabled);
+        });
+        viewedTimer.start();
+        // A paired device need not be discoverable to reconnect via a known address.
+        // Rotate through a bounded number of known peers; the transport throttles attempts.
+        QTimer knownBluetoothTimer; knownBluetoothTimer.setInterval(15000);
+        qsizetype knownBluetoothCursor = 0;
+        auto reconnectKnown = [&] {
+            if (!settings.value("network/bluetoothAutoDiscovery", true).toBool()) return;
+            const auto known = peers.peers();
+            if (known.isEmpty()) return;
+            const auto count = qMin<qsizetype>(8, known.size());
+            for (qsizetype i=0; i<count; ++i) {
+                knownBluetoothCursor %= known.size();
+                bluetooth.requestAutomaticConnection(known.at(knownBluetoothCursor++));
+            }
+        };
+        QObject::connect(&knownBluetoothTimer, &QTimer::timeout, &app, reconnectKnown);
+        knownBluetoothTimer.start();
+        QTimer::singleShot(2000, &knownBluetoothTimer, reconnectKnown);
         QString uiMode = settings.value(QStringLiteral("ui/mode"), QStringLiteral("light")).toString().toLower();
         if (args.contains(QStringLiteral("--full")) || args.contains(QStringLiteral("--ui=full"))) uiMode = QStringLiteral("full");
         if (args.contains(QStringLiteral("--light")) || args.contains(QStringLiteral("--ui=light"))) uiMode = QStringLiteral("light");
@@ -150,6 +226,7 @@ int main(int argc, char *argv[]) {
             trayMenu->addSeparator();
             auto *quitAction = trayMenu->addAction(QCoreApplication::translate("EChat", "Esci"));
             tray->setContextMenu(trayMenu);
+            QObject::connect(trayMenu, &QMenu::aboutToShow, &app, [&, notificationsAction] { notificationsAction->setChecked(settings.value("notifications/enabled", true).toBool()); });
 
             QObject::connect(openFullAction, &QAction::triggered, &app, [&] { showFull(QString{}); });
             QObject::connect(openLightAction, &QAction::triggered, &app, [&] { showLight(QString{}); });
@@ -174,14 +251,17 @@ int main(int argc, char *argv[]) {
             const auto titleState = std::make_shared<QString>();
             const auto bodyState = std::make_shared<QString>();
             QObject::connect(notificationTimer, &QTimer::timeout, tray,
-                [tray, notificationsAction, titleState, bodyState] {
-                    if (notificationsAction->isChecked() && !bodyState->isEmpty())
+                [tray, &settings, titleState, bodyState] {
+                    if (settings.value("notifications/enabled", true).toBool() && !bodyState->isEmpty()) {
+#ifndef Q_OS_LINUX
                         tray->showMessage(*titleState, *bodyState, QSystemTrayIcon::Information, 5000);
+#endif
+                    }
                     bodyState->clear();
                 });
             QObject::connect(&conversations, &ec::ConversationManager::messageAdded, &app,
                 [&, notificationsAction, notificationTimer, titleState, bodyState](const ec::Message &message) {
-                if (!tray || args.contains("--no-notifications") || !notificationsAction->isChecked() || message.senderId == identity.userId) return;
+                if (!tray || args.contains("--no-notifications") || !settings.value("notifications/enabled", true).toBool() || message.senderId == identity.userId) return;
                 if (message.kind != QStringLiteral("text") && message.kind != QStringLiteral("file")) return;
 
                 const bool alreadyVisible =
@@ -208,6 +288,39 @@ int main(int argc, char *argv[]) {
             tray->show();
         }
 
+#ifdef Q_OS_LINUX
+        // Desktop notifications work even where no system tray implementation exists.
+        QTimer linuxNoticeTimer; linuxNoticeTimer.setSingleShot(true); linuxNoticeTimer.setInterval(500);
+        QString linuxNoticeTitle, linuxNoticeBody;
+        QObject::connect(&linuxNoticeTimer, &QTimer::timeout, &app, [&] {
+            if (!settings.value("notifications/enabled", true).toBool() || linuxNoticeBody.isEmpty()) return;
+            const auto title = linuxNoticeTitle, body = linuxNoticeBody;
+            auto message = QDBusMessage::createMethodCall("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                                                        "org.freedesktop.Notifications", "Notify");
+            message.setArguments(QVariantList{QStringLiteral("EChat"), uint(0), QStringLiteral("mail-message-new"),
+                title, body, QStringList{}, QVariantMap{}, 5000});
+            auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message, 5000), &app);
+            QObject::connect(watcher, &QDBusPendingCallWatcher::finished, &app, [tray, &settings, title, body](QDBusPendingCallWatcher *w) {
+                QDBusPendingReply<uint> reply = *w;
+                if (reply.isError()) {
+                    qWarning() << "EChat Linux notification:" << reply.error().name() << reply.error().message();
+                    if (settings.value("notifications/enabled", true).toBool() && tray && QSystemTrayIcon::supportsMessages())
+                        tray->showMessage(title, body, QSystemTrayIcon::Information, 5000);
+                }
+                w->deleteLater();
+            });
+            linuxNoticeBody.clear();
+        });
+        QObject::connect(&conversations, &ec::ConversationManager::messageAdded, &app, [&](const ec::Message &message) {
+            if (args.contains("--no-notifications") || !settings.value("notifications/enabled", true).toBool() ||
+                message.senderId == identity.userId || (message.kind != "text" && message.kind != "file")) return;
+            if ((fullWindow.isVisible() && fullWindow.isActiveWindow() && fullWindow.currentConversationId() == message.conversationId) ||
+                (lightWindow.isVisible() && lightWindow.isActiveWindow() && lightWindow.currentConversationId() == message.conversationId)) return;
+            linuxNoticeTitle = conversations.conversation(message.conversationId).name;
+            linuxNoticeBody = (message.kind == "file" ? message.fileName : message.text).simplified().left(180).toHtmlEscaped();
+            if (!linuxNoticeTimer.isActive()) linuxNoticeTimer.start();
+        });
+#endif
         if (uiMode == QStringLiteral("full")) showFull(QString{});
         else showLight(QString{});
 

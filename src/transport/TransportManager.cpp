@@ -123,7 +123,7 @@ bool TransportManager::send(const Peer &peer, const QByteArray &bytes, Transport
     auto requestBluetooth = [&] {
         auto *bt = transports_.value(static_cast<int>(TransportType::Bluetooth)).data();
         if (running_ && mayBluetooth && bt && peer.connectivity.bluetoothCapable &&
-            !peer.identityFingerprint.isEmpty() && !peer.bluetoothAddress.isEmpty() &&
+            !peer.identityFingerprint.isEmpty() && (!peer.bluetoothAddress.isEmpty() || !peer.bluetoothHintAddress.isEmpty()) &&
             bt->localAvailable() && !bt->peerReachable(peer)) bt->requestConnection(peer);
     };
     if (policy == TransportPolicy::BluetoothOnly || policy == TransportPolicy::PreferBluetooth)

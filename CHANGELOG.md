@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.12.0-dev4.7 (unreleased)
+
+- Includes all DEV4.6 changes.
+- Add periodic EChat-service discovery and paired-device auto-connect; signed LAN Bluetooth hints distinct from authenticated RFCOMM routes.
+- Add persistent authenticated text-read receipts with explicit foreground/bottom gating and privacy opt-out.
+- Add Linux D-Bus desktop notifications with logged tray fallback.
+- Build Linux MsQuic explicitly; TCP remains default pending hardware qualification.
+- Add ReadReceipt CTest and SQL regression checks; Qt CI and hardware testing pending.
+
+## 0.12.0-dev4.6 (unreleased)
+
+- Wake queued encrypted messages on newly reachable permitted direct routes, preserving policy, attempts and expiry.
+- Reconcile conversation rows in place to avoid idle flicker.
+- Extend GUI and backlog tests; keep the verified 360-second Windows GUI timeout.
+
 ## 0.12.0-dev4.5 (unreleased)
 
 - Defer history rendering outside signal stacks and skip identical HTML.

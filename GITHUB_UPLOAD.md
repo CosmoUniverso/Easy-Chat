@@ -1,3 +1,5 @@
+DEV4.7: use the accompanying echat-push-dev4.7.sh. It fast-forwards the existing development branch from the verified DEV4.5 checkpoint (including DEV4.6); no main merge or release publication. See docs/FIELD_DEV4_7.md.
+
 # EChat 0.12.0-dev4.1 — repository integration
 
 Beta candidate, not an approved release. First obtain user Fedora validation and desktop smoke test. Do not upload archives, local profiles, credentials, build output or `.git`.

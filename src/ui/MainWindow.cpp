@@ -1,7 +1,9 @@
+#include "ui/ConversationListView.h"
 #include "ui/DeviceDiscovery.h"
 #include "ui/ComposerSend.h"
 #include "ui/ChatHistoryView.h"
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include "ui/MainWindow.h"
 #include "core/ConversationManager.h"
 #include "core/PeerManager.h"
@@ -248,10 +250,7 @@ MainWindow::MainWindow(const LocalIdentity &identity, CryptoEngine &crypto, Peer
         scheduleNetworkRefresh();
     });
     connect(&conversations_, &ConversationManager::messageAdded, this, [this](const Message &m) {
-        const bool compactVisible = stealthDialog_ && stealthDialog_->isVisible();
-        if (m.conversationId == currentConversationId_ && (isVisible() || compactVisible)) {
-            conversations_.markConversationRead(m.conversationId);
-        }
+        Q_UNUSED(m);
         scheduleNetworkRefresh();
     });
     connect(&conversations_, &ConversationManager::messageUpdated, this, [this](const Message &) {
@@ -373,8 +372,7 @@ void MainWindow::scheduleNetworkRefresh() {
 void MainWindow::refreshConversations() {
     const QString selected=currentConversationId_;
     const QString filter=searchEdit_?searchEdit_->text().trimmed():QString();
-    const QSignalBlocker selectionBlocker(conversationList_);
-    conversationList_->clear();
+    QList<ConversationRow> rows;
     auto list=conversations_.conversations();
     std::sort(list.begin(), list.end(), [this](const Conversation &a,const Conversation &b){
         const bool pa=conversations_.conversationPinned(a.id), pb=conversations_.conversationPinned(b.id);
@@ -390,9 +388,16 @@ void MainWindow::refreshConversations() {
         const QString pin=conversations_.conversationPinned(c.id)?QStringLiteral("★ "):QString();
         const int unread=conversations_.unreadCount(c.id);
         const QString badge=unread>0?QStringLiteral("  [%1]").arg(unread):QString();
-        auto *item=new QListWidgetItem(pin+prefix+title+badge,conversationList_); item->setData(Qt::UserRole,c.id);
-        if (c.id==selected) conversationList_->setCurrentItem(item);
+        rows.append({c.id, pin+prefix+title+badge, {}, 0});
     }
+    reconcileConversationRows(conversationList_, rows, selected);
+}
+
+void MainWindow::confirmVisibleConversation(bool receiptsEnabled) {
+    if (QGuiApplication::applicationState() != Qt::ApplicationActive || currentConversationId_.isEmpty() || networkRefreshPending_) return;
+    if (isVisible() && !isMinimized() && isActiveWindow() && messages_->readyAtBottom(currentConversationId_))
+        conversations_.markConversationViewed(currentConversationId_, selectedPolicy(), receiptsEnabled);
+    // Stealth displays only three messages, so do not mark the entire conversation read.
 }
 
 void MainWindow::activateConversation(const QString &id) {
@@ -403,7 +408,6 @@ void MainWindow::activateConversation(const QString &id) {
 void MainWindow::selectConversation(const QString &id) {
     if (id != currentConversationId_) cancelReply();
     currentConversationId_=id;
-    conversations_.markConversationRead(id);
     if (messageEdit_) {
         const QSignalBlocker blocker(messageEdit_);
         messageEdit_->setText(conversations_.conversationDraft(id));
@@ -444,7 +448,10 @@ void MainWindow::refreshMessages() {
         const QString time=QDateTime::fromMSecsSinceEpoch(m.timestampMs).toLocalTime().toString("HH:mm");
         const QString delivery=mine?conversations_.deliveryIndicator(m.id):QString();
         QString meta=delivery.isEmpty()?time:QStringLiteral("%1 · %2").arg(time).arg(delivery);
+        const bool read = mine && conversations_.allRecipientsRead(m.id);
         if (m.editedAtMs > 0) meta += QCoreApplication::translate("EChat", " · modificato");
+        QString metaHtml = meta.toHtmlEscaped();
+        if (read) metaHtml.replace(delivery.toHtmlEscaped(), QStringLiteral("<span style='color:#63d8ff;'>%1</span>").arg(delivery.toHtmlEscaped()));
         const QString align=mine?QStringLiteral("right"):QStringLiteral("left");
         const QString bg=mine?QStringLiteral("#3d4f9f"):QStringLiteral("#222731");
         QString actions = QCoreApplication::translate("EChat", " · <a href=\"echat-reply:%1\" style=\"color:#d9ddff;text-decoration:none;\">Rispondi</a>")
@@ -493,7 +500,7 @@ void MainWindow::refreshMessages() {
                                "<div style='display:inline-block;max-width:72%;background:%2;border-radius:12px;padding:9px 12px;text-align:left;'>"
                                "<div style='font-size:11px;color:#aeb7c5;margin-bottom:4px;'><b>%3</b> · %4%6</div>"
                                "%5<div style='font-size:14px;'>%8</div></div></div>")
-                    .arg(align, bg, sender.toHtmlEscaped(), meta.toHtmlEscaped(), replyBlock, actions,
+                    .arg(align, bg, sender.toHtmlEscaped(), metaHtml, replyBlock, actions,
                          m.id.toHtmlEscaped(), body);
     }
     html += "</body></html>"; messages_->setHistory(currentConversationId_, html);
@@ -604,7 +611,6 @@ void MainWindow::openStealthMode() {
         const QSignalBlocker blocker(stealthMessageEdit_);
         stealthMessageEdit_->setText(conversations_.conversationDraft(currentConversationId_));
     }
-    conversations_.markConversationRead(currentConversationId_);
     refreshStealthMode();
     hide();
     stealthDialog_->show();

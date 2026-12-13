@@ -23,7 +23,7 @@ class TestModular(unittest.TestCase):
     def test_catalogs(self):
         cats=[catalog(l) for l in ('en','es','zh_Hans')]
         for c in cats:
-            self.assertEqual(len(c),227)
+            self.assertEqual(len(c),231)
             self.assertEqual(c.keys(),cats[0].keys())
             for k,v in c.items():
                 self.assertTrue(v); self.assertEqual(tokens(k[1]),tokens(v),k)
