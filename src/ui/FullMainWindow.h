@@ -45,6 +45,8 @@ protected:
 private:
     void applyTheme();
     void refreshConversations();
+    void scheduleNetworkRefresh();
+    bool networkRefreshPending_ = false;
     void refreshMessages();
     void refreshHeader();
     void refreshDetails();

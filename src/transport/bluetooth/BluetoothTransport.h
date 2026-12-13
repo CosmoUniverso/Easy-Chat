@@ -7,6 +7,7 @@
 #include <QBluetoothServiceInfo>
 #include <QBluetoothSocket>
 #include <QHash>
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QSet>
 
@@ -29,6 +30,7 @@ public:
     void setIdentity(const LocalIdentity &identity) override;
     void scan();
     void connectToDevice(const QString &address);
+    void requestConnection(const Peer &peer) override;
 
 signals:
     void deviceFound(const QString &name, const QString &address);
@@ -46,7 +48,9 @@ private:
     QBluetoothServer server_;
     QBluetoothServiceInfo serviceInfo_;
     QSet<QBluetoothSocket *> sockets_;
-    QHash<QString, QList<QByteArray>> pending_;
+    QHash<QString, QPointer<QBluetoothSocket>> outgoing_;
+    QElapsedTimer reconnectClock_;
+    QHash<QString, qint64> nextReconnect_;
 };
 
 } // namespace ec

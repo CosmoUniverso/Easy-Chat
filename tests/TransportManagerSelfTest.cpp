@@ -6,7 +6,7 @@
 using namespace ec;
 static void check(bool b, const char *why) { if (!b) { std::cerr << why << '\n'; std::abort(); } }
 struct Fake : Transport {
-    TransportType kind; bool available=true, reachable=true, accepts=true; int starts=0, stops=0, sends=0, scans=0, cost=100;
+    TransportType kind; bool available=true, reachable=true, accepts=true; int starts=0, stops=0, sends=0, scans=0, requests=0, cost=100;
     explicit Fake(TransportType t) : kind(t) {}
     TransportType type() const override { return kind; }
     bool localAvailable() const override { return available; }
@@ -14,6 +14,7 @@ struct Fake : Transport {
     void start() override { ++starts; }
     void stop() override { ++stops; }
     bool requestDiscovery() override { ++scans; return true; }
+    void requestConnection(const Peer &) override { ++requests; }
     bool sendFrame(const Peer &, const QByteArray &) override { ++sends; return accepts; }
     int linkCost(const Peer &) const override { return cost; }
     void receive() { emit bytesReceived("peer", "bytes"); }
@@ -45,6 +46,18 @@ int main(int argc,char **argv) {
     lan.accepts=false;TransportType used=TransportType::Internet;
     check(m.send(p,"bytes",TransportPolicy::Auto,&used)&&used==TransportType::Bluetooth,"fallback");
     check(!m.send(p,"bytes",TransportPolicy::LanOnly),"strict only");
+    // Auto must try a live Bluetooth link after LAN loss, and strict LAN must not dial BT.
+    p.identityFingerprint="verified"; p.bluetoothAddress="11:22:33:44:55:66";
+    lan.reachable=false;
+    check(m.send(p,"bytes",TransportPolicy::Auto,&used)&&used==TransportType::Bluetooth,"auto after LAN loss");
+    bt.reachable=false; internet->reachable=false;
+    check(!m.send(p,"bytes",TransportPolicy::LanOnly)&&bt.requests==0,"LAN-only never dials Bluetooth");
+    check(!m.send(p,"bytes",TransportPolicy::Auto)&&bt.requests==1,"Auto requests known Bluetooth without route");
+    lan.reachable=true;lan.accepts=true;
+    check(m.send(p,"bytes",TransportPolicy::PreferBluetooth,&used)&&used==TransportType::Lan&&bt.requests==2,"prefer Bluetooth reconnect with LAN fallback");
+    p.identityFingerprint.clear();
+    check(!m.send(p,"bytes",TransportPolicy::BluetoothOnly)&&bt.requests==2,"no reconnect for unverified peer");
+    bt.reachable=true; internet->reachable=true;
     internet->cost=std::numeric_limits<int>::max();check(m.routeCost(p,TransportType::Internet)==999999,"bounded cost");
     delete internet;check(!m.routesFor(p).internet,"destroyed transport");
     m.stopAll();m.stopAll();bt.receive();check(received==1 && bt.stops==1 && !m.routesFor(p).bluetooth,"stop");

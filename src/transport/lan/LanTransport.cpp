@@ -9,6 +9,18 @@
 #include <QtGlobal>
 
 namespace ec {
+namespace {
+bool activeLocalAddress(const QHostAddress &address) {
+    if (address.isNull()) return false;
+    for (const auto &iface : QNetworkInterface::allInterfaces()) {
+        const auto flags = iface.flags();
+        if (!flags.testFlag(QNetworkInterface::IsUp) || !flags.testFlag(QNetworkInterface::IsRunning)) continue;
+        for (const auto &entry : iface.addressEntries())
+            if (entry.ip() == address) return true;
+    }
+    return false;
+}
+}
 
 LanTransport::LanTransport(QObject *parent)
     : Transport(parent), quic_(this) {
@@ -84,7 +96,8 @@ void LanTransport::start() {
         return;
     }
 
-    quicStarted_ = quic_.start(QuicPort);
+    // Optional diagnostic switch; normal installations still use QUIC.
+    quicStarted_ = qEnvironmentVariableIntValue("ECHAT_DISABLE_QUIC") != 1 && quic_.start(QuicPort);
 
     if (!server_.isListening()) {
         if (!server_.listen(QHostAddress::AnyIPv4, TcpPort)) {
@@ -246,7 +259,7 @@ void LanTransport::sendQuicHello(const QString &host) {
 QTcpSocket *LanTransport::connectedTcpSocket(const QString &host) const {
     for (auto *socket : tcpSockets_) {
         if (!socket || socket->state() != QAbstractSocket::ConnectedState) continue;
-        if (socket->peerAddress().toString() == host) return socket;
+        if (socket->peerAddress().toString() == host && activeLocalAddress(socket->localAddress())) return socket;
     }
     return nullptr;
 }

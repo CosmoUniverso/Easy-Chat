@@ -28,6 +28,8 @@
 #include <QSystemTrayIcon>
 #include <QStandardPaths>
 #include <QSettings>
+#include <QTimer>
+#include <memory>
 
 
 int main(int argc, char *argv[]) {
@@ -36,7 +38,7 @@ int main(int argc, char *argv[]) {
     QApplication::setApplicationName("EC");
     const QString legacyDataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     QApplication::setApplicationName("EChat");
-    QApplication::setApplicationVersion("0.12.0-dev4.3");
+    QApplication::setApplicationVersion("0.12.0-dev4.4");
     QSettings settings;
     const auto args = app.arguments();
     const QString pluginRoot = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/plugins";
@@ -166,8 +168,20 @@ int main(int argc, char *argv[]) {
                 if (preferred == QStringLiteral("full")) showFull(QString{});
                 else showLight(QString{});
             });
-            QObject::connect(&conversations, &ec::ConversationManager::messageAdded, &app, [&, notificationsAction](const ec::Message &message) {
-                if (!tray || !notificationsAction->isChecked() || message.senderId == identity.userId) return;
+            auto *notificationTimer = new QTimer(tray);
+            notificationTimer->setSingleShot(true);
+            notificationTimer->setInterval(500);
+            const auto titleState = std::make_shared<QString>();
+            const auto bodyState = std::make_shared<QString>();
+            QObject::connect(notificationTimer, &QTimer::timeout, tray,
+                [tray, notificationsAction, titleState, bodyState] {
+                    if (notificationsAction->isChecked() && !bodyState->isEmpty())
+                        tray->showMessage(*titleState, *bodyState, QSystemTrayIcon::Information, 5000);
+                    bodyState->clear();
+                });
+            QObject::connect(&conversations, &ec::ConversationManager::messageAdded, &app,
+                [&, notificationsAction, notificationTimer, titleState, bodyState](const ec::Message &message) {
+                if (!tray || args.contains("--no-notifications") || !notificationsAction->isChecked() || message.senderId == identity.userId) return;
                 if (message.kind != QStringLiteral("text") && message.kind != QStringLiteral("file")) return;
 
                 const bool alreadyVisible =
@@ -187,7 +201,9 @@ int main(int argc, char *argv[]) {
                     ? QCoreApplication::translate("EChat", "%1 ha inviato 📎 %2").arg(sender, message.fileName)
                     : QStringLiteral("%1: %2").arg(sender, message.text.simplified());
                 if (body.size() > 180) body = body.left(177) + QStringLiteral("...");
-                tray->showMessage(title, body, QSystemTrayIcon::Information, 5000);
+                *titleState = title;
+                *bodyState = body;
+                if (!notificationTimer->isActive()) notificationTimer->start();
             });
             tray->show();
         }

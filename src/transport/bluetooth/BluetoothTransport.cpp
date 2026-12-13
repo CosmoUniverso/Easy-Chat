@@ -4,12 +4,14 @@
 
 #include <QBluetoothLocalDevice>
 #include <QUuid>
+#include <QTimer>
 
 namespace ec {
 
 BluetoothTransport::BluetoothTransport(QObject *parent)
     : Transport(parent), server_(QBluetoothServiceInfo::RfcommProtocol, this) {
     discovery_.setParent(this);
+    reconnectClock_.start();
 
     connect(&discovery_, &QBluetoothDeviceDiscoveryAgent::deviceDiscovered, this,
             [this](const QBluetoothDeviceInfo &info) {
@@ -84,13 +86,40 @@ void BluetoothTransport::scan() {
 }
 
 void BluetoothTransport::connectToDevice(const QString &address) {
-    if (address.isEmpty()) return;
-    if (connectedSocket(address)) return;
-
+    const QBluetoothAddress target(address);
+    if (target.isNull() || !localAvailable()) return;
+    const QString key = target.toString();
+    if (connectedSocket(key)) return;
+    if (auto existing = outgoing_.value(key)) {
+        if (existing->state() != QBluetoothSocket::SocketState::UnconnectedState) return;
+        sockets_.remove(existing.data());
+        existing->deleteLater();
+        outgoing_.remove(key);
+    }
     auto *socket = new QBluetoothSocket(QBluetoothServiceInfo::RfcommProtocol, this);
+    outgoing_.insert(key, QPointer<QBluetoothSocket>(socket));
     attachSocket(socket);
-    socket->connectToService(QBluetoothAddress(address), serviceUuid());
+    // Bound a stalled attempt without interrupting an established link.
+    QTimer::singleShot(30000, socket, [this, socket] {
+        if (socket->state() == QBluetoothSocket::SocketState::ConnectedState) return;
+        sockets_.remove(socket);
+        socket->abort();
+        socket->deleteLater();
+    });
+    socket->connectToService(target, serviceUuid());
     emit statusMessage(QCoreApplication::translate("EChat", "Connessione Bluetooth a %1...").arg(address));
+}
+
+void BluetoothTransport::requestConnection(const Peer &peer) {
+    if (peer.identityFingerprint.isEmpty() || !peer.connectivity.bluetoothCapable ||
+        peer.bluetoothAddress.isEmpty() || peerReachable(peer)) return;
+    const QBluetoothAddress target(peer.bluetoothAddress);
+    if (target.isNull()) return;
+    const auto key = target.toString();
+    const auto now = reconnectClock_.elapsed();
+    if (nextReconnect_.value(key, -1) > now) return;
+    nextReconnect_[key] = now + 15000;
+    connectToDevice(key);
 }
 
 bool BluetoothTransport::sendFrame(const Peer &peer, const QByteArray &frame) {
@@ -135,6 +164,10 @@ void BluetoothTransport::attachSocket(QBluetoothSocket *socket) {
     connect(socket, &QBluetoothSocket::errorOccurred, this,
             [this, socket](QBluetoothSocket::SocketError) {
                 emit statusMessage(QCoreApplication::translate("EChat", "Bluetooth: %1").arg(socket->errorString()));
+                if (socket->state() == QBluetoothSocket::SocketState::UnconnectedState) {
+                    sockets_.remove(socket);
+                    socket->deleteLater();
+                }
             });
 
     if (socket->state() == QBluetoothSocket::SocketState::ConnectedState) {

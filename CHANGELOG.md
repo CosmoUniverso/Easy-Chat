@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0-dev4.4 (unreleased)
+
+- Auto retries alternate to known Bluetooth when ACK is missing; dial known Bluetooth on demand, while preserving strict LAN/Internet policies.
+- Snapshot route scores, reject TCP links whose local IP is no longer active.
+- Coalesce UI refreshes (35 ms) and desktop notifications (500 ms) during backlog delivery.
+- Add 100-message offline delivery regression test and TCP-only diagnostic switch.
+- Linux Qt 6.12.1 and SQLite-only packaging retained from validated build #15.
+- Windows burst crash root cause not yet established; field regression required.
+
 ## 0.12.0-dev4.3 (unreleased)
 
 - Restore exact DEV4.1 Bluetooth adapter and manual connection behavior for regression isolation.

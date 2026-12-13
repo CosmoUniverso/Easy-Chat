@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <QtGlobal>
+#include <QPair>
 
 namespace ec {
 
@@ -90,11 +91,17 @@ QList<TransportType> TransportManager::candidates(const Peer &peer, TransportPol
     default: allowed = {TransportType::Bluetooth, TransportType::Lan, TransportType::Internet}; break;
     }
 
-    QList<TransportType> result;
-    for (const auto type : allowed) if (routeAvailable(peer, type)) result << type;
-    std::stable_sort(result.begin(), result.end(), [this, &peer, policy](TransportType a, TransportType b) {
-        return routeCost(peer, a, policy) < routeCost(peer, b, policy);
+    // Route state/RTT can change from a QUIC worker while sorting. Snapshot once.
+    QList<QPair<TransportType, int>> scored;
+    for (const auto type : allowed) {
+        const int cost = routeCost(peer, type, policy);
+        if (cost < 1000000) scored.append({type, cost});
+    }
+    std::stable_sort(scored.begin(), scored.end(), [](const auto &a, const auto &b) {
+        return a.second < b.second;
     });
+    QList<TransportType> result;
+    for (const auto &entry : scored) result.append(entry.first);
     return result;
 }
 
@@ -112,14 +119,25 @@ QString TransportManager::bestRouteDescription(const Peer &peer, TransportPolicy
 
 bool TransportManager::send(const Peer &peer, const QByteArray &bytes, TransportPolicy policy,
                             TransportType *used, QString *description) {
+    const bool mayBluetooth = policy != TransportPolicy::LanOnly && policy != TransportPolicy::InternetOnly;
+    auto requestBluetooth = [&] {
+        auto *bt = transports_.value(static_cast<int>(TransportType::Bluetooth)).data();
+        if (running_ && mayBluetooth && bt && peer.connectivity.bluetoothCapable &&
+            !peer.identityFingerprint.isEmpty() && !peer.bluetoothAddress.isEmpty() &&
+            bt->localAvailable() && !bt->peerReachable(peer)) bt->requestConnection(peer);
+    };
+    if (policy == TransportPolicy::BluetoothOnly || policy == TransportPolicy::PreferBluetooth)
+        requestBluetooth();
     for (auto type : candidates(peer, policy)) {
         auto *t = transports_.value(static_cast<int>(type)).data();
-        if (t && t->sendFrame(peer, bytes)) {
+        if (t && routeAvailable(peer, type) && t->sendFrame(peer, bytes)) {
             if (used) *used = type;
             if (description) *description = t->linkDescription(peer);
             return true;
         }
     }
+    if (policy != TransportPolicy::BluetoothOnly && policy != TransportPolicy::PreferBluetooth)
+        requestBluetooth();
     return false;
 }
 

@@ -1424,7 +1424,13 @@ void ConversationManager::retryOutbox() {
         }
 
         QString route;
-        const bool sent = sendObjectToPeer(peers_.peer(entry.targetId), object, entry.policy, &route);
+        const Peer peer = peers_.peer(entry.targetId);
+        // A successful socket write is not delivery. On alternate Auto retries,
+        // try/reconnect known Bluetooth first even if a stale LAN still looks live.
+        const auto retryPolicy = entry.policy == TransportPolicy::Auto && entry.attempts % 2 == 1 &&
+            peer.connectivity.bluetoothCapable && !peer.bluetoothAddress.isEmpty()
+            ? TransportPolicy::PreferBluetooth : entry.policy;
+        const bool sent = sendObjectToPeer(peer, object, retryPolicy, &route);
         const int attempts = entry.attempts + 1;
         if (sent) {
             if (entry.kind == QStringLiteral("ack")) {

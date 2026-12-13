@@ -33,6 +33,7 @@
 #include <QShortcut>
 #include <QKeySequence>
 #include <QSignalBlocker>
+#include <QTimer>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QTextBrowser>
@@ -481,27 +482,21 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
     connect(&conversations_, &ConversationManager::messageAdded, this, [this](const Message &message) {
         if (message.conversationId == currentConversationId_ && isVisible()) {
             conversations_.markConversationRead(message.conversationId);
-            refreshMessages();
         }
-        refreshConversations();
+        scheduleNetworkRefresh();
     });
-    connect(&conversations_, &ConversationManager::messageUpdated, this, [this](const Message &message) {
-        if (message.conversationId == currentConversationId_) refreshMessages();
-        refreshConversations();
+    connect(&conversations_, &ConversationManager::messageUpdated, this, [this](const Message &) {
+        scheduleNetworkRefresh();
     });
     connect(&conversations_, &ConversationManager::fileTransferUpdated, this, [this](const QString &) {
-        refreshMessages();
-        refreshTransfers();
-        refreshConversations();
-        refreshRouteStatus();
+        scheduleNetworkRefresh();
     });
     connect(&conversations_, &ConversationManager::conversationLocalStateChanged, this, [this](const QString &) {
-        refreshConversations();
+        scheduleNetworkRefresh();
     });
-    connect(&conversations_, &ConversationManager::messageRemoved, this, [this](const QString &conversationId, const QString &messageId) {
+    connect(&conversations_, &ConversationManager::messageRemoved, this, [this](const QString &, const QString &messageId) {
         if (messageId == replyToMessageId_) cancelReply();
-        if (conversationId == currentConversationId_) refreshMessages();
-        refreshRouteStatus();
+        scheduleNetworkRefresh();
     });
     connect(&conversations_, &ConversationManager::localUsernameChanged, this, [this](const QString &username) {
         identity_.username = username;
@@ -511,12 +506,10 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
     });
     connect(&conversations_, &ConversationManager::deliveryInfo, this, [this](const QString &, const QString &info) {
         statusLabel_->setText(info);
-        refreshMessages();
-        refreshRouteStatus();
+        scheduleNetworkRefresh();
     });
     connect(&conversations_, &ConversationManager::reliabilityStateChanged, this, [this] {
-        refreshMessages();
-        refreshRouteStatus();
+        scheduleNetworkRefresh();
     });
     connect(&conversations_, &ConversationManager::protocolError, this, [this](const QString &error) {
         statusLabel_->setText(error);
@@ -608,6 +601,18 @@ void FullMainWindow::setConversationFilter(int mode) {
     directFilterButton_->setChecked(mode == 1);
     groupFilterButton_->setChecked(mode == 2);
     refreshConversations();
+}
+
+void FullMainWindow::scheduleNetworkRefresh() {
+    if (networkRefreshPending_) return;
+    networkRefreshPending_ = true;
+    QTimer::singleShot(35, this, [this] {
+        networkRefreshPending_ = false;
+        refreshConversations();
+        refreshMessages();
+        refreshTransfers(); refreshDetails();
+        refreshRouteStatus();
+    });
 }
 
 void FullMainWindow::refreshConversations() {

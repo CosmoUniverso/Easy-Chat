@@ -39,6 +39,8 @@ signals:
 private:
     void applyTheme();
     void refreshConversations();
+    void scheduleNetworkRefresh();
+    bool networkRefreshPending_ = false;
     void selectConversation(const QString &id);
     void refreshMessages();
     void refreshRouteStatus();
