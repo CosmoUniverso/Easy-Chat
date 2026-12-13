@@ -23,6 +23,12 @@ public:
     QList<Conversation> conversations() const;
     void saveMessage(const Message &message, const QString &state);
     Message messageById(const QString &messageId) const;
+    bool updateMessageText(const QString &messageId, const QString &senderId,
+                           const QString &conversationId, const QString &text, qint64 editedAtMs);
+    void saveMessageEdit(const QString &messageId, const QString &senderId,
+                         const QString &conversationId, const QString &text, qint64 editedAtMs);
+    bool applyStoredMessageEdit(const QString &messageId, const QString &senderId,
+                                const QString &conversationId);
     void saveDelivery(const QString &messageId, const QString &recipientId,
                       const QString &state, const QString &transport = {});
     void updateDelivery(const QString &messageId, const QString &recipientId,
@@ -31,6 +37,35 @@ public:
     QStringList pendingPeerMessageIds(const QString &recipientId, const QString &senderId) const;
     bool hasMessage(const QString &messageId) const;
     QList<Message> messages(const QString &conversationId) const;
+    Message latestMessage(const QString &conversationId) const;
+    qint64 lastMessageTimestamp(const QString &conversationId) const;
+
+    void saveFileTransfer(const FileTransfer &transfer);
+    FileTransfer fileTransfer(const QString &transferId) const;
+    FileTransfer fileTransferForMessage(const QString &messageId) const;
+    QList<FileTransfer> fileTransfers(const QString &conversationId, int limit = 20) const;
+    void updateFileTransferState(const QString &transferId, const QString &state,
+                                 const QString &localPath = {});
+    void saveFileChunk(const QString &transferId, int chunkIndex, const QString &messageId, bool received);
+    void markFileChunkReceived(const QString &transferId, int chunkIndex, const QString &messageId);
+    bool fileChunkReceived(const QString &transferId, int chunkIndex) const;
+    int receivedFileChunkCount(const QString &transferId) const;
+    QString fileTransferForChunkMessage(const QString &messageId) const;
+    QString fileChunkMessageId(const QString &transferId, int chunkIndex) const;
+    int deliveredFileChunkCount(const QString &transferId) const;
+    int totalFileChunkDeliveryCount(const QString &transferId) const;
+    int deliveredFileChunkDeliveryCount(const QString &transferId) const;
+    void cancelFileTransferQueues(const QString &transferId);
+
+    bool conversationPinned(const QString &conversationId) const;
+    void setConversationPinned(const QString &conversationId, bool pinned);
+    int conversationUnreadCount(const QString &conversationId) const;
+    void incrementConversationUnread(const QString &conversationId);
+    void markConversationRead(const QString &conversationId, qint64 readAtMs);
+    void markConversationUnread(const QString &conversationId);
+    QString conversationDraft(const QString &conversationId) const;
+    void setConversationDraft(const QString &conversationId, const QString &draft);
+
     void deleteMessage(const QString &messageId);
     void saveMessageTombstone(const QString &messageId, const QString &senderId,
                               const QString &conversationId, qint64 deletedAtMs);

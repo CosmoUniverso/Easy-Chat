@@ -1,6 +1,6 @@
+#include <QCoreApplication>
 #include "transport/lan/QuicEndpoint.h"
 
-#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -58,7 +58,7 @@ public:
     QSet<ConnectionCtx *> connections;
     QSet<QString> connectingHosts;
 
-    static constexpr char AlpnText[] = "echat-v4";
+    static constexpr char AlpnText[] = "echat-v6";
 
     static QString addrString(const QUIC_ADDR *address) {
         if (!address) return {};

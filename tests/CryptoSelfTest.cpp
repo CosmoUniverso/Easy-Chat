@@ -27,12 +27,14 @@ int main(int argc, char **argv) {
     m.senderId = alice.userId;
     m.text = "EChat crypto self-test";
     m.kind = "text";
+    m.replyToMessageId = "quoted-message";
     m.timestampMs = 1;
     m.conversationMembers = {alice.userId, bob.userId};
 
     auto envelope = crypto.encryptFor(m, alice, bobPeer);
     ec::Message opened;
-    if (!crypto.decryptFrom(envelope, bob, alicePeer, opened) || opened.text != m.text || opened.kind != "text") {
+    if (!crypto.decryptFrom(envelope, bob, alicePeer, opened) || opened.text != m.text || opened.kind != "text" ||
+        opened.replyToMessageId != m.replyToMessageId) {
         std::cerr << "decrypt test failed\n";
         return 1;
     }
@@ -57,6 +59,48 @@ int main(int argc, char **argv) {
         return 3;
     }
 
+    ec::Message editControl = m;
+    editControl.id = "edit-control-test";
+    editControl.kind = "edit";
+    editControl.targetMessageId = "message-test";
+    editControl.replyToMessageId.clear();
+    editControl.text = "edited text";
+    editControl.timestampMs = 5;
+    editControl.editedAtMs = 5;
+    const auto editEnvelope = crypto.encryptFor(editControl, alice, bobPeer);
+    ec::Message openedEdit;
+    if (!crypto.decryptFrom(editEnvelope, bob, alicePeer, openedEdit) ||
+        openedEdit.kind != "edit" || openedEdit.targetMessageId != "message-test" ||
+        openedEdit.text != "edited text" || openedEdit.editedAtMs != 5) {
+        std::cerr << "edit payload roundtrip failed\n";
+        return 7;
+    }
+
+    ec::Message fileChunk = m;
+    fileChunk.id = "file-chunk-test";
+    fileChunk.kind = "file-chunk";
+    fileChunk.targetMessageId = "file-message-test";
+    fileChunk.replyToMessageId.clear();
+    fileChunk.text.clear();
+    fileChunk.fileTransferId = "transfer-test";
+    fileChunk.fileName = "demo.bin";
+    fileChunk.fileMimeType = "application/octet-stream";
+    fileChunk.fileSize = 4;
+    fileChunk.fileSha256 = QByteArray(32, '\x42');
+    fileChunk.fileChunkIndex = 0;
+    fileChunk.fileChunkCount = 1;
+    fileChunk.fileChunkData = QByteArray("\x00\x01\x02\x03", 4);
+    const auto fileEnvelope = crypto.encryptFor(fileChunk, alice, bobPeer);
+    ec::Message openedFileChunk;
+    if (!crypto.decryptFrom(fileEnvelope, bob, alicePeer, openedFileChunk) ||
+        openedFileChunk.kind != "file-chunk" || openedFileChunk.fileTransferId != "transfer-test" ||
+        openedFileChunk.fileName != "demo.bin" || openedFileChunk.fileChunkIndex != 0 ||
+        openedFileChunk.fileChunkCount != 1 || openedFileChunk.fileChunkData != fileChunk.fileChunkData ||
+        openedFileChunk.fileSha256 != fileChunk.fileSha256) {
+        std::cerr << "file chunk E2EE roundtrip failed\n";
+        return 8;
+    }
+
     const auto cleanEnvelope = crypto.encryptFor(m, alice, bobPeer);
     const QJsonObject inner = ec::protocol::encryptedMessage(cleanEnvelope);
     auto relay = ec::protocol::relay(alice, bob.userId, inner, ec::TransportPolicy::Auto, 4);
@@ -76,6 +120,6 @@ int main(int argc, char **argv) {
         return 6;
     }
 
-    std::cout << "EChat crypto v2 + mesh protocol v4 self-test: OK\n";
+    std::cout << "EChat crypto v2 + mesh protocol v6 self-test: OK\n";
     return 0;
 }

@@ -1,7 +1,7 @@
+#include <QCoreApplication>
 #include "core/PeerManager.h"
 #include "core/Protocol.h"
 #include "storage/Database.h"
-#include <QCoreApplication>
 #include <QCryptographicHash>
 
 namespace ec {

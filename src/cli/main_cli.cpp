@@ -3,10 +3,7 @@
 #include "core/PeerManager.h"
 #include "crypto/CryptoEngine.h"
 #include "storage/Database.h"
-#include "transport/TransportManager.h"
-#include "transport/bluetooth/BluetoothTransport.h"
-#include "transport/internet/RelayTransport.h"
-#include "transport/lan/LanTransport.h"
+#include "transport/BuiltinTransports.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -23,7 +20,7 @@ int main(int argc, char *argv[]) {
     QCoreApplication::setApplicationName("EC");
     const QString legacyDataDir=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     QCoreApplication::setApplicationName("EChat");
-    QCoreApplication::setApplicationVersion("0.7.0-experimental");
+    QCoreApplication::setApplicationVersion("0.12.0-dev4.1-experimental");
 
     try {
         const QString dataDir=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
@@ -42,13 +39,13 @@ int main(int argc, char *argv[]) {
             identity=crypto.createIdentity(QString::fromStdString(name)); db.saveIdentity(identity);
         }
 
-        ec::PeerManager peers(db); ec::TransportManager transports; ec::BluetoothTransport bluetooth; ec::LanTransport lan; ec::RelayTransport relay;
-        transports.addTransport(&bluetooth); transports.addTransport(&lan); transports.addTransport(&relay);
+        ec::PeerManager peers(db); ec::BuiltinTransports builtin;
+        auto &transports = builtin.manager; auto &bluetooth = builtin.bluetooth;
         transports.setIdentity(identity);
         ec::ConversationManager conversations(db,crypto,peers,transports,identity);
         ec::CliController cli(identity,crypto,peers,conversations,transports,bluetooth);
 
-        std::cout << "EChat CLI 0.7.0 - SPERIMENTALE\nDigita 'help'.\n> " << std::flush;
+        std::cout << "EChat CLI 0.12.0-dev4.1 - SPERIMENTALE\nDigita 'help'.\n> " << std::flush;
         transports.startAll();
 
         std::thread input([&cli] {

@@ -10,6 +10,7 @@ class QListWidget;
 class QTextBrowser;
 class QPushButton;
 class QDialog;
+class QWidget;
 
 namespace ec {
 class BluetoothTransport;
@@ -43,10 +44,15 @@ private:
     void refreshRouteStatus();
     void refreshHeader();
     void openBluetoothScanner();
+    void sendFileFromDialog();
+    void openFileFromLink(const QString &transferId);
     void createGroup();
     void createDirectChat();
     void manageCurrentGroup();
     void openAccountSettings();
+    void beginReply(const QString &messageId);
+    void cancelReply();
+    void editMessageFromLink(const QString &messageId);
     void deleteMessageFromLink(const QString &messageId);
     void openStealthMode();
     void refreshStealthMode();
@@ -70,6 +76,9 @@ private:
     QLabel *statusLabel_ = nullptr;
     QLabel *conversationTitle_ = nullptr;
     QLabel *userLabel_ = nullptr;
+    QWidget *replyBar_ = nullptr;
+    QLabel *replyLabel_ = nullptr;
+    QString replyToMessageId_;
     QPushButton *groupManageButton_ = nullptr;
     QDialog *stealthDialog_ = nullptr;
     QLabel *stealthTitle_ = nullptr;

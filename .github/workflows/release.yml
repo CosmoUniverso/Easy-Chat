@@ -1,12 +1,12 @@
-name: Build and Release EChat
+name: Build EChat development checkpoint
 
 on:
   push:
-    branches: [main]
+    branches: [develop/v0.12.0-beta1]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
@@ -57,6 +57,9 @@ jobs:
 
       - name: Build
         run: cmake --build build --config Release
+
+      - name: Run self-tests
+        run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Stage application
         shell: pwsh
@@ -112,8 +115,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DECHAT_BUILD_TESTS=ON
           cmake --build build
-          ./build/EChatCryptoSelfTest
-          ./build/EChatReliabilitySelfTest
+          ctest --test-dir build --output-on-failure
 
       - name: Build one-file AppImage
         env:
@@ -150,56 +152,3 @@ jobs:
           path: release-assets/EChat-Linux-x86_64.AppImage
           if-no-files-found: error
           compression-level: 0
-
-  release:
-    name: Publish GitHub release
-    runs-on: ubuntu-24.04
-    needs: [windows, linux]
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Read version
-        id: version
-        shell: bash
-        run: |
-          VERSION=$(sed -n 's/.*project(EChat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt | head -n1)
-          test -n "$VERSION"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: release-assets
-          merge-multiple: true
-
-      - name: Publish release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: EChat ${{ steps.version.outputs.version }}
-          body: |
-            EChat ${{ steps.version.outputs.version }} pre-alpha.
-
-            0.7 dual-UI desktop update:
-            - EChat Light keeps the compact/minimal interface and Stealth mode
-            - EChat Full adds a richer modern messenger workspace with action rail, filters and details panel
-            - Light and Full share the same account, SQLite database, E2EE core, transports, queues and relay state
-            - switch modes without creating a second identity or duplicating message history
-            - the selected UI mode is remembered across restarts
-            - command-line overrides: `--light`, `--full`, `--ui=light`, `--ui=full`
-            - Windows Start Menu includes dedicated Light and Full shortcuts; Linux desktop entry exposes Light/Full actions
-            - queued-policy rebinding, Stealth mode, delete-for-everyone, group management and username changes are retained
-
-            Ready-to-run downloads:
-            - Windows 10/11 x64: `EChat-Windows-x64-Setup.exe`
-            - Linux/Fedora x86_64: `EChat-Linux-x86_64.AppImage`
-
-            EChat 0.7 keeps protocol v4 and remains wire-compatible with 0.5/0.6 peers. The two UI modes are local presentation layers only. Crypto v2 is not a Double Ratchet and is not recommended for high-risk communications.
-          prerelease: true
-          make_latest: false
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          files: |
-            release-assets/EChat-Windows-x64-Setup.exe
-            release-assets/EChat-Linux-x86_64.AppImage

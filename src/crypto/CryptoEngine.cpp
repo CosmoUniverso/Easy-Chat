@@ -123,7 +123,17 @@ EncryptedEnvelope CryptoEngine::encryptFor(const Message &message,
         {"messageId", message.id}, {"conversationId", message.conversationId},
         {"senderId", message.senderId}, {"text", message.text},
         {"kind", message.kind}, {"targetMessageId", message.targetMessageId},
+        {"replyToMessageId", message.replyToMessageId},
+        {"fileTransferId", message.fileTransferId},
+        {"fileName", message.fileName},
+        {"fileMimeType", message.fileMimeType},
+        {"fileSize", static_cast<double>(message.fileSize)},
+        {"fileSha256", QString::fromLatin1(message.fileSha256.toBase64())},
+        {"fileChunkIndex", message.fileChunkIndex},
+        {"fileChunkCount", message.fileChunkCount},
+        {"fileChunkData", QString::fromLatin1(message.fileChunkData.toBase64())},
         {"timestampMs", static_cast<double>(message.timestampMs)},
+        {"editedAtMs", static_cast<double>(message.editedAtMs)},
         {"conversationType", static_cast<int>(message.conversationType)},
         {"conversationName", message.conversationName}, {"conversationMembers", members}
     };
@@ -230,7 +240,17 @@ bool CryptoEngine::decryptFrom(const EncryptedEnvelope &e,
     out.text = obj.value("text").toString();
     out.kind = obj.value("kind").toString(QStringLiteral("text"));
     out.targetMessageId = obj.value("targetMessageId").toString();
+    out.replyToMessageId = obj.value("replyToMessageId").toString();
+    out.fileTransferId = obj.value("fileTransferId").toString();
+    out.fileName = obj.value("fileName").toString();
+    out.fileMimeType = obj.value("fileMimeType").toString();
+    out.fileSize = static_cast<qint64>(obj.value("fileSize").toDouble());
+    out.fileSha256 = QByteArray::fromBase64(obj.value("fileSha256").toString().toLatin1());
+    out.fileChunkIndex = obj.value("fileChunkIndex").toInt(-1);
+    out.fileChunkCount = obj.value("fileChunkCount").toInt(0);
+    out.fileChunkData = QByteArray::fromBase64(obj.value("fileChunkData").toString().toLatin1());
     out.timestampMs = static_cast<qint64>(obj.value("timestampMs").toDouble());
+    out.editedAtMs = static_cast<qint64>(obj.value("editedAtMs").toDouble());
     out.conversationType = static_cast<ConversationType>(obj.value("conversationType").toInt());
     out.conversationName = obj.value("conversationName").toString();
     for (const auto &v : obj.value("conversationMembers").toArray()) out.conversationMembers << v.toString();

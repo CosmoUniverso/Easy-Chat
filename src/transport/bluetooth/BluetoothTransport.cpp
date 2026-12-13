@@ -1,7 +1,7 @@
+#include <QCoreApplication>
 #include "transport/bluetooth/BluetoothTransport.h"
 #include "core/Protocol.h"
 
-#include <QCoreApplication>
 #include <QBluetoothLocalDevice>
 #include <QUuid>
 

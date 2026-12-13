@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "example.incoming-counter",
+  "name": "Incoming text counter",
+  "kind": "counter",
+  "permission": "events.aggregate",
+  "event": "incoming.text",
+  "action": "count"
+}

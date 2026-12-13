@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(EChat VERSION 0.7.0 LANGUAGES CXX)
+project(EChat VERSION 0.12.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,6 +62,8 @@ set(ECHAT_CORE_SOURCES
     src/storage/Database.h
     src/storage/Database.cpp
     src/transport/Transport.h
+    src/transport/BuiltinTransports.h
+    src/transport/internet/RelayWire.h
     src/transport/TransportManager.h
     src/transport/TransportManager.cpp
     src/transport/bluetooth/BluetoothTransport.h
@@ -86,6 +88,18 @@ endif()
 
 qt_add_executable(EChat
     src/main.cpp
+    src/app/Appearance.h
+    src/app/Appearance.cpp
+    src/app/Localization.h
+    src/app/Localization.cpp
+    src/app/ExtensionMenu.h
+    src/app/ExtensionMenu.cpp
+    src/app/CounterPermissions.h
+    src/app/PluginRuntime.h
+    src/app/PluginRegistry.h
+    src/app/PluginRegistry.cpp
+    src/ui/DeviceDiscovery.h
+    src/ui/DeviceDiscovery.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
     src/ui/FullMainWindow.h
@@ -93,25 +107,29 @@ qt_add_executable(EChat
 )
 target_link_libraries(EChat PRIVATE echat_core Qt6::Widgets)
 set_target_properties(EChat PROPERTIES WIN32_EXECUTABLE TRUE)
+
+file(GLOB ECHAT_TS_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/translations/echat_*.ts")
 qt_add_translations(
     TARGETS EChat
     SOURCE_TARGETS EChat echat_core
-    TS_FILES translations/echat_zh_Hans.ts
+    TS_FILES ${ECHAT_TS_FILES}
     RESOURCE_PREFIX /i18n
 )
-
 cmake_path(ABSOLUTE_PATH QT6_INSTALL_TRANSLATIONS
     BASE_DIRECTORY "${QT6_INSTALL_PREFIX}"
     OUTPUT_VARIABLE echat_qt_translations
 )
-set(echat_qt_base_zh_cn "${echat_qt_translations}/qtbase_zh_CN.qm")
-if (EXISTS "${echat_qt_base_zh_cn}")
+set(echat_qt_catalogs "")
+foreach(locale zh_CN it es)
+    if(EXISTS "${echat_qt_translations}/qtbase_${locale}.qm")
+        list(APPEND echat_qt_catalogs "${echat_qt_translations}/qtbase_${locale}.qm")
+    endif()
+endforeach()
+if(echat_qt_catalogs)
     qt_add_resources(EChat echat_qt_translations
-        PREFIX /i18n
-        BASE "${echat_qt_translations}"
-        FILES "${echat_qt_base_zh_cn}"
-    )
+        PREFIX /i18n BASE "${echat_qt_translations}" FILES ${echat_qt_catalogs})
 endif()
+
 
 qt_add_executable(EChatCLI
     src/cli/main_cli.cpp
@@ -133,9 +151,27 @@ endif()
 
 option(ECHAT_BUILD_TESTS "Build EChat self-tests" OFF)
 if (ECHAT_BUILD_TESTS)
+    enable_testing()
+    add_executable(EChatRelayWireSelfTest tests/RelayWireSelfTest.cpp)
+    target_include_directories(EChatRelayWireSelfTest PRIVATE src)
+    set_target_properties(EChatRelayWireSelfTest PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME RelayWire COMMAND EChatRelayWireSelfTest)
+    qt_add_executable(EChatTransportManagerSelfTest tests/TransportManagerSelfTest.cpp)
+    target_link_libraries(EChatTransportManagerSelfTest PRIVATE echat_core)
+    add_test(NAME TransportManager COMMAND EChatTransportManagerSelfTest)
+    add_executable(EChatPluginRuntimeSelfTest tests/PluginRuntimeSelfTest.cpp)
+    target_include_directories(EChatPluginRuntimeSelfTest PRIVATE src)
+    set_target_properties(EChatPluginRuntimeSelfTest PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME PluginRuntime COMMAND EChatPluginRuntimeSelfTest)
+    qt_add_executable(EChatPluginSelfTest tests/PluginSelfTest.cpp src/app/PluginRegistry.cpp)
+    target_include_directories(EChatPluginSelfTest PRIVATE src)
+    target_link_libraries(EChatPluginSelfTest PRIVATE Qt6::Core)
+    add_test(NAME PluginRegistry COMMAND EChatPluginSelfTest)
     qt_add_executable(EChatCryptoSelfTest tests/CryptoSelfTest.cpp)
     target_link_libraries(EChatCryptoSelfTest PRIVATE echat_core)
+    add_test(NAME Crypto COMMAND EChatCryptoSelfTest)
 
     qt_add_executable(EChatReliabilitySelfTest tests/ReliabilitySelfTest.cpp)
     target_link_libraries(EChatReliabilitySelfTest PRIVATE echat_core)
+    add_test(NAME Reliability COMMAND EChatReliabilitySelfTest)
 endif()

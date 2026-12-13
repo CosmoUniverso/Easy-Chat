@@ -1,6 +1,85 @@
 # EChat — Easy Chat
 
-EChat 0.7.0 is an offline-first desktop messenger prototype for **Windows 10/11 and Linux/Fedora**. It combines Bluetooth Classic/RFCOMM, LAN QUIC/TCP, end-to-end encrypted multi-hop relay and persistent retry/store-and-forward for intermittent networks.
+EChat 0.12.0-dev4.1 is an offline-first desktop messenger prototype for **Windows 10/11 and Linux/Fedora**. It combines Bluetooth Classic/RFCOMM, LAN QUIC/TCP, recipient-specific E2EE, multi-hop relay and persistent retry/store-and-forward for intermittent networks.
+
+## 0.12.0-dev4.1 — device discovery
+
+Shared LAN/Wi-Fi and Bluetooth device dialog in Light and Full. See [discovery notes](docs/DISCOVERY_DEV4_1.md).
+
+## 0.12.0-dev4 — transport modules (beta candidate)
+
+Shared built-in transport composition, guarded registration and lifecycle, Python/C++ relay wire compatibility tests. Internet client remains disabled pending durable receive/ACK integration. See [DEV4](docs/MODULAR_DEV4.md). Not yet released.
+
+## 0.12.0-dev3 — permission lifecycle
+
+Counter approvals are bound to exact manifest SHA-256 snapshots. Global revocation and bounded discovery added. See [DEV3](docs/MODULAR_DEV3.md).
+
+## 0.12.0-dev2 — functional plugin foundation
+
+Local declarative event counters are now supported. See [DEV2 plugin API](docs/MODULAR_DEV2.md). Native executable plugins are not enabled.
+
+## 0.12.0-dev1 — modular development
+
+Cumulative source checkpoint based on the recovered 0.11.0 client. Shared language/theme plugin layer for Light and Full; English, Spanish, Italian and Simplified Chinese. Select via Settings and restart. See [modular documentation](docs/MODULAR_DEV1.md). The separately versioned Internet relay DEV9 source is in `server/relay`; the client Internet transport is still a stub. This is not a tested release. The manual GitHub workflow builds artifacts without publishing a release.
+
+## 0.11.0: notifiche, drag & drop e transfer center
+
+La 0.11 continua a far crescere soprattutto **EChat Full**, mantenendo Light essenziale.
+
+- Notifiche desktop per nuovi messaggi e allegati quando la conversazione non è già in primo piano.
+- Icona/tray di EChat con apertura rapida Light/Full, toggle persistente delle notifiche ed uscita.
+- Click sulla notifica: riapre direttamente la conversazione interessata.
+- In Full puoi **trascinare file direttamente nella finestra** per accodarli al trasferimento E2EE; massimo 16 file per singolo drop e limite invariato di 64 MiB per file.
+- Le immagini locali o completamente ricevute hanno una **preview inline** nella chat Full; click sulla preview apre il file originale.
+- Nuovo pannello **Trasferimenti** nella colonna destra di Full con upload/download recenti, percentuale, stato e apertura con doppio click.
+- Light conserva il rendering compatto degli allegati e non riceve il pannello pesante.
+
+La 0.11 non cambia il formato di rete: resta su **wire protocol v6** / `echat-v6` ed è compatibile a livello protocollo con la 0.10.
+
+## 0.10.0: allegati E2EE, chunk e resume
+
+La 0.10 aggiunge un primo trasferimento file progettato per reti intermittenti invece di inserire l'intero file in un singolo messaggio.
+
+- Allegati fino a **64 MiB** da Light e Full (`Ctrl+Shift+F`).
+- Ogni file viene diviso in chunk da **256 KiB** e ogni chunk viaggia dentro un envelope E2EE destinato al singolo destinatario.
+- SHA-256 dell'intero file verificato prima di rendere disponibile il download ricevuto.
+- Outbox SQLite per ogni chunk: un riavvio del mittente non perde i chunk già accodati e i retry continuano finché arrivano gli ACK finali.
+- Ricezione resumable: lo stato dei chunk ricevuti e il file `.part` sono persistenti; i duplicati sono idempotenti.
+- In `Auto`, gli allegati preferiscono LAN/QUIC quando realmente raggiungibile, poi possono usare gli altri trasporti/mesh consentiti. Le policy `Solo ...` restano vincolanti.
+- Progress e stato del trasferimento sono mostrati nelle due UI; i file completati possono essere aperti dal client e vengono salvati in `Downloads/EChat`. La CLI sperimentale supporta anche `file <percorso>`.
+- Filename sanitizzato localmente e collisioni gestite senza sovrascrivere file esistenti.
+- Delete-for-everyone annulla le code dei chunk ancora in volo; tombstone tardivi impediscono a offer/chunk ritardati di ricreare il messaggio. Un file già completato sul disco del destinatario non viene cancellato automaticamente.
+- Anche un destinatario di gruppo la cui identità diventa nota solo dopo l'invio può ricevere in seguito offer e chunk, finché il file sorgente è ancora disponibile.
+
+Questa release porta il wire protocol a **v6** e QUIC ALPN a **`echat-v6`**. Per trasferire file e usare tutte le semantiche 0.9/0.10, i peer coinvolti devono eseguire la 0.10.
+
+## 0.9.0: risposte e modifica messaggi
+
+La 0.9 porta le interazioni sui messaggi verso un client moderno senza duplicare il backend tra Light e Full.
+
+- **Rispondi** a un messaggio: il nuovo messaggio contiene l'ID del messaggio citato dentro il payload E2EE.
+- Light e Full mostrano una preview della citazione; cliccandola si torna al messaggio originale se è ancora presente nella cronologia locale.
+- **Modifica** è consentito solo sui propri messaggi. La modifica viene propagata come controllo E2EE `edit`, con ACK, retry persistente e relay esattamente come gli altri messaggi.
+- Gli edit sono persistiti separatamente: se la modifica arriva prima del messaggio originale, viene applicata quando l'originale arriva in seguito.
+- I tombstone di eliminazione hanno precedenza sugli edit tardivi.
+- I messaggi modificati mostrano `modificato`; reply ed edit funzionano anche nei gruppi.
+
+Questa release porta il wire protocol a **v5** (`echat-v5` per QUIC), quindi i peer che devono scambiarsi messaggi con queste semantiche devono usare la 0.9.
+
+## 0.8.0: conversation state e Full UI più matura
+
+La 0.8 continua la separazione UX senza separare il prodotto. Light resta essenziale; Full riceve funzioni da messenger desktop moderno.
+
+Nuovo stato locale condiviso:
+
+- chat fissate in alto;
+- contatori non letti;
+- segna letto/non letto;
+- bozze persistenti per conversazione;
+- ordinamento per attività recente;
+- anteprima ultimo messaggio/bozza nella Full.
+
+Tutto questo è metadata locale: non modifica E2EE, rete o protocollo v4.
 
 ## 0.7.0: Light + Full nello stesso EChat
 
@@ -10,8 +89,6 @@ EChat ora mantiene **due interfacce sopra lo stesso core**, senza creare due cod
 - **Full**: una nuova interfaccia piu' ricca, ispirata ai moderni client desktop di messaggistica: rail di azioni, lista chat filtrabile, area messaggi centrale e pannello laterale con membri, sicurezza, route e coda.
 
 Le due UI condividono esattamente **account, SQLite, cronologia, E2EE, peer, outbox, relay spool e trasporti**. Passare da Light a Full non duplica dati e non crea una seconda identita'. La modalita' scelta viene ricordata al riavvio.
-
-Le interfacce Light e Full caricano la traduzione in cinese semplificato in base alla lingua di sistema.
 
 Avvio forzato da riga di comando:
 
@@ -123,7 +200,7 @@ For intermediate relays:
 
 Current defaults are seven days for sender outbox entries, 24 hours for relay-spool custody, a maximum of 256 stored relay packets, and retry delays capped at 60 seconds.
 
-## Cryptography v2 + mesh protocol v4
+## Cryptography v2 + mesh protocol v6
 
 Message encryption remains crypto v2:
 
@@ -135,7 +212,31 @@ Message encryption remains crypto v2:
 
 The same encrypted envelope may be retransmitted while waiting for its ACK; retries do not re-encrypt the message or expose plaintext to relay nodes.
 
-Protocol v4 keeps origin-signed relay metadata and adds encrypted control-message semantics for message deletion and group metadata updates. Because 0.5 bumps the wire protocol, all peers participating in a 0.5 mesh should run EChat 0.5.
+Protocol v6 keeps the crypto-v2 recipient envelopes and origin-signed relay metadata, retaining reply/edit semantics and adding encrypted `file` offers plus `file-chunk` payloads. Delete, group-update, edit, file offers and chunks all use the same persistent outbox/relay/ACK machinery. EChat 0.10 peers should run protocol v6 together.
+
+## File-transfer pipeline
+
+```text
+source file
+   |
+   +-- SHA-256 + metadata offer --------------------> recipient
+   |
+   +-- 256 KiB chunks
+          |
+          +-- recipient-specific E2EE envelope
+          +-- SQLite sender outbox / ACK / retry
+          +-- direct transport or mesh relay
+                                                     |
+                                             .part file + chunk bitmap
+                                                     |
+                                            all chunks received
+                                                     |
+                                               verify SHA-256
+                                                     |
+                                             Downloads/EChat/file
+```
+
+The sender stores encrypted chunk envelopes in the persistent outbox, so already-queued transfers continue after restart without rereading the source file. The receiver stores a per-transfer chunk bitmap plus a partial file. Duplicate chunks are safe. Files are never automatically opened. The current limit is 64 MiB and chunk size is 256 KiB; these are prototype bounds rather than protocol promises.
 
 ### Security boundary
 
@@ -148,7 +249,7 @@ Private identity keys are still stored in the local SQLite database in this deve
 Without MsQuic the project still builds and uses LAN TCP fallback only.
 
 ```bash
-sudo dnf install -y gcc-c++ cmake qt6-qtbase-devel qt6-qtconnectivity-devel qt6-qttools-devel libsodium-devel pkgconf-pkg-config openssl
+sudo dnf install -y gcc-c++ cmake qt6-qtbase-devel qt6-qtconnectivity-devel libsodium-devel pkgconf-pkg-config openssl
 cmake -S . -B build
 cmake --build build -j
 ./build/EChat
@@ -174,7 +275,7 @@ cmake --build build-test -j
 
 ## Build on Windows
 
-Use Qt 6 for MSVC with Qt Linguist Tools, CMake and Visual Studio Build Tools. The release workflow downloads the official MsQuic 2.6.1 Schannel package and uses vcpkg for libsodium. MinGW is not supported by the current Windows Bluetooth backend.
+Use Qt 6 for MSVC, CMake and Visual Studio Build Tools. The release workflow downloads the official MsQuic 2.6.1 Schannel package and uses vcpkg for libsodium. MinGW is not supported by the current Windows Bluetooth backend.
 
 ## Status
 
@@ -190,6 +291,8 @@ Use Qt 6 for MSVC with Qt Linguist Tools, CMake and Visual Studio Build Tools. T
 | delete own messages for everyone | implemented in 0.5 |
 | add members / rename existing groups | implemented in 0.5 |
 | change local username | implemented in 0.5 |
+| reply to messages | implemented in 0.9 |
+| edit own messages | implemented in 0.9 |
 | Light + Full shared-core desktop UIs | implemented in 0.7 |
 | full global path-cost routing | planned |
 | BLE/GATT discovery | planned |

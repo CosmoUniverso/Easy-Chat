@@ -1,7 +1,7 @@
+#include <QCoreApplication>
 #include "transport/lan/LanTransport.h"
 #include "core/Protocol.h"
 
-#include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkDatagram>
@@ -126,6 +126,12 @@ bool LanTransport::sendFrame(const Peer &peer, const QByteArray &frame) {
     auto *socket = connectedTcpSocket(peer.lanHost);
     if (!socket) return false;
     return socket->write(frame) == frame.size();
+}
+
+bool LanTransport::requestDiscovery() {
+    if (identity_.userId.isEmpty() || discovery_.state() != QAbstractSocket::BoundState) return false;
+    announce();
+    return true;
 }
 
 void LanTransport::announce() {

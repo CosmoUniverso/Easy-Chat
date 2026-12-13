@@ -1,16 +1,23 @@
 #include "storage/Database.h"
 
 #include <QJsonArray>
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
+#include <QtGlobal>
 #include <stdexcept>
 
 namespace ec {
 
 static void execOrThrow(QSqlQuery &q, const QString &sql) {
     if (!q.exec(sql)) throw std::runtime_error(q.lastError().text().toStdString());
+}
+
+// A null QString binds as SQL NULL. Optional TEXT columns use empty strings.
+static QString nonNullText(const QString &value) {
+    return value.isNull() ? QStringLiteral("") : value;
 }
 
 Database::Database(const QString &path)
@@ -45,7 +52,14 @@ void Database::migrate() {
     execOrThrow(q, "CREATE TABLE IF NOT EXISTS identity (id INTEGER PRIMARY KEY CHECK(id=1), user_id TEXT NOT NULL, username TEXT NOT NULL, public_key BLOB NOT NULL, secret_key BLOB NOT NULL, sign_public_key BLOB, sign_secret_key BLOB)");
     execOrThrow(q, "CREATE TABLE IF NOT EXISTS peers (user_id TEXT PRIMARY KEY, username TEXT NOT NULL, public_key BLOB NOT NULL, sign_public_key BLOB, fingerprint TEXT, bluetooth_address TEXT, lan_host TEXT, lan_port INTEGER, relay_device_id TEXT)");
     execOrThrow(q, "CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, type INTEGER NOT NULL, name TEXT, member_ids TEXT NOT NULL, updated_at_ms INTEGER NOT NULL DEFAULT 0)");
-    execOrThrow(q, "CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, sender_id TEXT NOT NULL, text TEXT NOT NULL, timestamp_ms INTEGER NOT NULL, state TEXT NOT NULL)");
+    execOrThrow(q, "CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, sender_id TEXT NOT NULL, text TEXT NOT NULL, timestamp_ms INTEGER NOT NULL, state TEXT NOT NULL, reply_to_message_id TEXT NOT NULL DEFAULT '', edited_at_ms INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'text', file_transfer_id TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', file_mime_type TEXT NOT NULL DEFAULT '', file_size INTEGER NOT NULL DEFAULT 0, file_sha256 BLOB)");
+    execOrThrow(q, "CREATE INDEX IF NOT EXISTS idx_messages_conversation_time ON messages(conversation_id,timestamp_ms)");
+    execOrThrow(q, "CREATE TABLE IF NOT EXISTS message_edits (message_id TEXT PRIMARY KEY, sender_id TEXT NOT NULL, conversation_id TEXT NOT NULL, text TEXT NOT NULL, edited_at_ms INTEGER NOT NULL)");
+    execOrThrow(q, "CREATE TABLE IF NOT EXISTS file_transfers (transfer_id TEXT PRIMARY KEY, message_id TEXT NOT NULL, conversation_id TEXT NOT NULL, sender_id TEXT NOT NULL, direction INTEGER NOT NULL, file_name TEXT NOT NULL, mime_type TEXT NOT NULL DEFAULT '', file_size INTEGER NOT NULL, sha256 BLOB NOT NULL, chunk_size INTEGER NOT NULL, total_chunks INTEGER NOT NULL, local_path TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL)");
+    execOrThrow(q, "CREATE INDEX IF NOT EXISTS idx_file_transfers_message ON file_transfers(message_id)");
+    execOrThrow(q, "CREATE TABLE IF NOT EXISTS file_chunks (transfer_id TEXT NOT NULL, chunk_index INTEGER NOT NULL, message_id TEXT NOT NULL, received INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(transfer_id,chunk_index))");
+    execOrThrow(q, "CREATE UNIQUE INDEX IF NOT EXISTS idx_file_chunks_message ON file_chunks(message_id)");
+    execOrThrow(q, "CREATE TABLE IF NOT EXISTS conversation_state (conversation_id TEXT PRIMARY KEY, pinned INTEGER NOT NULL DEFAULT 0, unread_count INTEGER NOT NULL DEFAULT 0, draft TEXT NOT NULL DEFAULT '', last_read_ms INTEGER NOT NULL DEFAULT 0)");
     execOrThrow(q, "CREATE TABLE IF NOT EXISTS message_tombstones (message_id TEXT PRIMARY KEY, sender_id TEXT NOT NULL, conversation_id TEXT NOT NULL, deleted_at_ms INTEGER NOT NULL)");
     execOrThrow(q, "CREATE TABLE IF NOT EXISTS deliveries (message_id TEXT NOT NULL, recipient_id TEXT NOT NULL, state TEXT NOT NULL, transport TEXT, PRIMARY KEY(message_id, recipient_id))");
     execOrThrow(q, "CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, target_id TEXT NOT NULL, payload BLOB NOT NULL, policy INTEGER NOT NULL, kind TEXT NOT NULL, logical_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, next_attempt_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)");
@@ -57,6 +71,14 @@ void Database::migrate() {
     addColumnIfMissing("peers", "sign_public_key", "BLOB");
     addColumnIfMissing("peers", "fingerprint", "TEXT");
     addColumnIfMissing("conversations", "updated_at_ms", "INTEGER NOT NULL DEFAULT 0");
+    addColumnIfMissing("messages", "reply_to_message_id", "TEXT NOT NULL DEFAULT ''");
+    addColumnIfMissing("messages", "edited_at_ms", "INTEGER NOT NULL DEFAULT 0");
+    addColumnIfMissing("messages", "kind", "TEXT NOT NULL DEFAULT 'text'");
+    addColumnIfMissing("messages", "file_transfer_id", "TEXT NOT NULL DEFAULT ''");
+    addColumnIfMissing("messages", "file_name", "TEXT NOT NULL DEFAULT ''");
+    addColumnIfMissing("messages", "file_mime_type", "TEXT NOT NULL DEFAULT ''");
+    addColumnIfMissing("messages", "file_size", "INTEGER NOT NULL DEFAULT 0");
+    addColumnIfMissing("messages", "file_sha256", "BLOB");
 }
 
 bool Database::hasIdentity() const {
@@ -124,20 +146,58 @@ QList<Conversation> Database::conversations() const {
 }
 
 void Database::saveMessage(const Message &m, const QString &state) {
-    QSqlQuery q(db_); q.prepare("INSERT OR IGNORE INTO messages(id,conversation_id,sender_id,text,timestamp_ms,state) VALUES(?,?,?,?,?,?)");
-    q.addBindValue(m.id); q.addBindValue(m.conversationId); q.addBindValue(m.senderId); q.addBindValue(m.text); q.addBindValue(m.timestampMs); q.addBindValue(state);
+    QSqlQuery q(db_);
+    q.prepare("INSERT INTO messages(id,conversation_id,sender_id,text,timestamp_ms,state,reply_to_message_id,edited_at_ms,kind,file_transfer_id,file_name,file_mime_type,file_size,file_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING");
+    q.addBindValue(m.id); q.addBindValue(m.conversationId); q.addBindValue(m.senderId); q.addBindValue(nonNullText(m.text));
+    q.addBindValue(m.timestampMs); q.addBindValue(state); q.addBindValue(nonNullText(m.replyToMessageId)); q.addBindValue(m.editedAtMs);
+    q.addBindValue(m.kind); q.addBindValue(nonNullText(m.fileTransferId)); q.addBindValue(nonNullText(m.fileName)); q.addBindValue(nonNullText(m.fileMimeType));
+    q.addBindValue(m.fileSize); q.addBindValue(m.fileSha256);
     if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
 }
 
 Message Database::messageById(const QString &messageId) const {
     Message m;
     QSqlQuery q(db_);
-    q.prepare("SELECT id,conversation_id,sender_id,text,timestamp_ms FROM messages WHERE id=?");
+    q.prepare("SELECT id,conversation_id,sender_id,text,timestamp_ms,reply_to_message_id,edited_at_ms,kind,file_transfer_id,file_name,file_mime_type,file_size,file_sha256 FROM messages WHERE id=?");
     q.addBindValue(messageId);
     if (!q.exec() || !q.next()) return m;
     m.id=q.value(0).toString(); m.conversationId=q.value(1).toString(); m.senderId=q.value(2).toString();
     m.text=q.value(3).toString(); m.timestampMs=q.value(4).toLongLong();
+    m.replyToMessageId=q.value(5).toString(); m.editedAtMs=q.value(6).toLongLong();
+    m.kind=q.value(7).toString(); m.fileTransferId=q.value(8).toString(); m.fileName=q.value(9).toString();
+    m.fileMimeType=q.value(10).toString(); m.fileSize=q.value(11).toLongLong(); m.fileSha256=q.value(12).toByteArray();
     return m;
+}
+
+bool Database::updateMessageText(const QString &messageId, const QString &senderId,
+                                 const QString &conversationId, const QString &text, qint64 editedAtMs) {
+    if (messageId.isEmpty() || senderId.isEmpty() || conversationId.isEmpty() || text.trimmed().isEmpty()) return false;
+    QSqlQuery q(db_);
+    q.prepare("UPDATE messages SET text=?,edited_at_ms=? WHERE id=? AND sender_id=? AND conversation_id=? AND edited_at_ms<=?");
+    q.addBindValue(text); q.addBindValue(editedAtMs); q.addBindValue(messageId); q.addBindValue(senderId);
+    q.addBindValue(conversationId); q.addBindValue(editedAtMs);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+    return q.numRowsAffected() > 0;
+}
+
+void Database::saveMessageEdit(const QString &messageId, const QString &senderId,
+                               const QString &conversationId, const QString &text, qint64 editedAtMs) {
+    if (messageId.isEmpty() || senderId.isEmpty() || conversationId.isEmpty() || text.trimmed().isEmpty() || editedAtMs <= 0) return;
+    QSqlQuery q(db_);
+    q.prepare("INSERT INTO message_edits(message_id,sender_id,conversation_id,text,edited_at_ms) VALUES(?,?,?,?,?) "
+              "ON CONFLICT(message_id) DO UPDATE SET sender_id=excluded.sender_id,conversation_id=excluded.conversation_id,text=excluded.text,edited_at_ms=excluded.edited_at_ms "
+              "WHERE excluded.edited_at_ms>=message_edits.edited_at_ms");
+    q.addBindValue(messageId); q.addBindValue(senderId); q.addBindValue(conversationId); q.addBindValue(text); q.addBindValue(editedAtMs);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+}
+
+bool Database::applyStoredMessageEdit(const QString &messageId, const QString &senderId,
+                                      const QString &conversationId) {
+    QSqlQuery q(db_);
+    q.prepare("SELECT text,edited_at_ms FROM message_edits WHERE message_id=? AND sender_id=? AND conversation_id=?");
+    q.addBindValue(messageId); q.addBindValue(senderId); q.addBindValue(conversationId);
+    if (!q.exec() || !q.next()) return false;
+    return updateMessageText(messageId, senderId, conversationId, q.value(0).toString(), q.value(1).toLongLong());
 }
 
 void Database::saveDelivery(const QString &messageId, const QString &recipientId, const QString &state, const QString &transport) {
@@ -181,13 +241,249 @@ bool Database::hasMessage(const QString &messageId) const {
 
 QList<Message> Database::messages(const QString &conversationId) const {
     QList<Message> out; QSqlQuery q(db_);
-    q.prepare("SELECT id,conversation_id,sender_id,text,timestamp_ms FROM messages WHERE conversation_id=? ORDER BY timestamp_ms");
+    q.prepare("SELECT id,conversation_id,sender_id,text,timestamp_ms,reply_to_message_id,edited_at_ms,kind,file_transfer_id,file_name,file_mime_type,file_size,file_sha256 FROM messages WHERE conversation_id=? ORDER BY timestamp_ms");
     q.addBindValue(conversationId); q.exec();
     while(q.next()) {
         Message m; m.id=q.value(0).toString(); m.conversationId=q.value(1).toString(); m.senderId=q.value(2).toString();
-        m.text=q.value(3).toString(); m.timestampMs=q.value(4).toLongLong(); out << m;
+        m.text=q.value(3).toString(); m.timestampMs=q.value(4).toLongLong();
+        m.replyToMessageId=q.value(5).toString(); m.editedAtMs=q.value(6).toLongLong();
+        m.kind=q.value(7).toString(); m.fileTransferId=q.value(8).toString(); m.fileName=q.value(9).toString();
+        m.fileMimeType=q.value(10).toString(); m.fileSize=q.value(11).toLongLong(); m.fileSha256=q.value(12).toByteArray(); out << m;
     }
     return out;
+}
+
+Message Database::latestMessage(const QString &conversationId) const {
+    Message m;
+    QSqlQuery q(db_);
+    q.prepare("SELECT id,conversation_id,sender_id,text,timestamp_ms,reply_to_message_id,edited_at_ms,kind,file_transfer_id,file_name,file_mime_type,file_size,file_sha256 FROM messages WHERE conversation_id=? ORDER BY timestamp_ms DESC LIMIT 1");
+    q.addBindValue(conversationId);
+    if (!q.exec() || !q.next()) return m;
+    m.id=q.value(0).toString(); m.conversationId=q.value(1).toString(); m.senderId=q.value(2).toString();
+    m.text=q.value(3).toString(); m.timestampMs=q.value(4).toLongLong();
+    m.replyToMessageId=q.value(5).toString(); m.editedAtMs=q.value(6).toLongLong();
+    m.kind=q.value(7).toString(); m.fileTransferId=q.value(8).toString(); m.fileName=q.value(9).toString();
+    m.fileMimeType=q.value(10).toString(); m.fileSize=q.value(11).toLongLong(); m.fileSha256=q.value(12).toByteArray();
+    return m;
+}
+
+qint64 Database::lastMessageTimestamp(const QString &conversationId) const {
+    QSqlQuery q(db_);
+    q.prepare("SELECT COALESCE(MAX(timestamp_ms),0) FROM messages WHERE conversation_id=?");
+    q.addBindValue(conversationId);
+    return q.exec() && q.next() ? q.value(0).toLongLong() : 0;
+}
+
+void Database::saveFileTransfer(const FileTransfer &t) {
+    QSqlQuery q(db_);
+    q.prepare("INSERT INTO file_transfers(transfer_id,message_id,conversation_id,sender_id,direction,file_name,mime_type,file_size,sha256,chunk_size,total_chunks,local_path,state,created_at_ms,updated_at_ms) "
+              "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+              "ON CONFLICT(transfer_id) DO UPDATE SET message_id=excluded.message_id,conversation_id=excluded.conversation_id,sender_id=excluded.sender_id,direction=excluded.direction,file_name=excluded.file_name,mime_type=excluded.mime_type,file_size=excluded.file_size,sha256=excluded.sha256,chunk_size=excluded.chunk_size,total_chunks=excluded.total_chunks,local_path=excluded.local_path,state=excluded.state,updated_at_ms=excluded.updated_at_ms");
+    q.addBindValue(t.id); q.addBindValue(t.messageId); q.addBindValue(t.conversationId); q.addBindValue(t.senderId);
+    q.addBindValue(static_cast<int>(t.direction)); q.addBindValue(t.fileName); q.addBindValue(nonNullText(t.mimeType)); q.addBindValue(t.fileSize);
+    q.addBindValue(t.sha256); q.addBindValue(t.chunkSize); q.addBindValue(t.totalChunks); q.addBindValue(nonNullText(t.localPath));
+    q.addBindValue(t.state); q.addBindValue(t.createdAtMs); q.addBindValue(t.updatedAtMs);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+}
+
+FileTransfer Database::fileTransfer(const QString &transferId) const {
+    FileTransfer t;
+    QSqlQuery q(db_);
+    q.prepare("SELECT transfer_id,message_id,conversation_id,sender_id,direction,file_name,mime_type,file_size,sha256,chunk_size,total_chunks,local_path,state,created_at_ms,updated_at_ms FROM file_transfers WHERE transfer_id=?");
+    q.addBindValue(transferId);
+    if (!q.exec() || !q.next()) return t;
+    t.id=q.value(0).toString(); t.messageId=q.value(1).toString(); t.conversationId=q.value(2).toString(); t.senderId=q.value(3).toString();
+    t.direction=static_cast<FileTransferDirection>(q.value(4).toInt()); t.fileName=q.value(5).toString(); t.mimeType=q.value(6).toString();
+    t.fileSize=q.value(7).toLongLong(); t.sha256=q.value(8).toByteArray(); t.chunkSize=q.value(9).toInt(); t.totalChunks=q.value(10).toInt();
+    t.localPath=q.value(11).toString(); t.state=q.value(12).toString(); t.createdAtMs=q.value(13).toLongLong(); t.updatedAtMs=q.value(14).toLongLong();
+    return t;
+}
+
+FileTransfer Database::fileTransferForMessage(const QString &messageId) const {
+    QSqlQuery q(db_);
+    q.prepare("SELECT transfer_id FROM file_transfers WHERE message_id=? LIMIT 1");
+    q.addBindValue(messageId);
+    if (!q.exec() || !q.next()) return {};
+    return fileTransfer(q.value(0).toString());
+}
+
+QList<FileTransfer> Database::fileTransfers(const QString &conversationId, int limit) const {
+    QList<FileTransfer> out;
+    if (conversationId.isEmpty() || limit <= 0) return out;
+    QSqlQuery q(db_);
+    q.prepare("SELECT transfer_id,message_id,conversation_id,sender_id,direction,file_name,mime_type,file_size,sha256,chunk_size,total_chunks,local_path,state,created_at_ms,updated_at_ms "
+              "FROM file_transfers WHERE conversation_id=? ORDER BY updated_at_ms DESC, created_at_ms DESC LIMIT ?");
+    q.addBindValue(conversationId);
+    q.addBindValue(limit);
+    if (!q.exec()) return out;
+    while (q.next()) {
+        FileTransfer t;
+        t.id=q.value(0).toString(); t.messageId=q.value(1).toString(); t.conversationId=q.value(2).toString(); t.senderId=q.value(3).toString();
+        t.direction=static_cast<FileTransferDirection>(q.value(4).toInt()); t.fileName=q.value(5).toString(); t.mimeType=q.value(6).toString();
+        t.fileSize=q.value(7).toLongLong(); t.sha256=q.value(8).toByteArray(); t.chunkSize=q.value(9).toInt(); t.totalChunks=q.value(10).toInt();
+        t.localPath=q.value(11).toString(); t.state=q.value(12).toString(); t.createdAtMs=q.value(13).toLongLong(); t.updatedAtMs=q.value(14).toLongLong();
+        out << t;
+    }
+    return out;
+}
+
+void Database::updateFileTransferState(const QString &transferId, const QString &state, const QString &localPath) {
+    QSqlQuery q(db_);
+    if (localPath.isEmpty()) {
+        q.prepare("UPDATE file_transfers SET state=?,updated_at_ms=? WHERE transfer_id=?");
+        q.addBindValue(state); q.addBindValue(QDateTime::currentMSecsSinceEpoch()); q.addBindValue(transferId);
+    } else {
+        q.prepare("UPDATE file_transfers SET state=?,local_path=?,updated_at_ms=? WHERE transfer_id=?");
+        q.addBindValue(state); q.addBindValue(localPath); q.addBindValue(QDateTime::currentMSecsSinceEpoch()); q.addBindValue(transferId);
+    }
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+}
+
+void Database::saveFileChunk(const QString &transferId, int chunkIndex, const QString &messageId, bool received) {
+    QSqlQuery q(db_);
+    q.prepare("INSERT INTO file_chunks(transfer_id,chunk_index,message_id,received) VALUES(?,?,?,?) "
+              "ON CONFLICT(transfer_id,chunk_index) DO UPDATE SET message_id=excluded.message_id,received=MAX(file_chunks.received,excluded.received)");
+    q.addBindValue(transferId); q.addBindValue(chunkIndex); q.addBindValue(messageId); q.addBindValue(received ? 1 : 0);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+}
+
+void Database::markFileChunkReceived(const QString &transferId, int chunkIndex, const QString &messageId) {
+    saveFileChunk(transferId, chunkIndex, messageId, true);
+}
+
+bool Database::fileChunkReceived(const QString &transferId, int chunkIndex) const {
+    QSqlQuery q(db_);
+    q.prepare("SELECT received FROM file_chunks WHERE transfer_id=? AND chunk_index=?");
+    q.addBindValue(transferId); q.addBindValue(chunkIndex);
+    return q.exec() && q.next() && q.value(0).toInt() != 0;
+}
+
+int Database::receivedFileChunkCount(const QString &transferId) const {
+    QSqlQuery q(db_);
+    q.prepare("SELECT COUNT(*) FROM file_chunks WHERE transfer_id=? AND received<>0");
+    q.addBindValue(transferId);
+    return q.exec() && q.next() ? q.value(0).toInt() : 0;
+}
+
+QString Database::fileTransferForChunkMessage(const QString &messageId) const {
+    QSqlQuery q(db_);
+    q.prepare("SELECT transfer_id FROM file_chunks WHERE message_id=? LIMIT 1");
+    q.addBindValue(messageId);
+    return q.exec() && q.next() ? q.value(0).toString() : QString{};
+}
+
+QString Database::fileChunkMessageId(const QString &transferId, int chunkIndex) const {
+    QSqlQuery q(db_);
+    q.prepare("SELECT message_id FROM file_chunks WHERE transfer_id=? AND chunk_index=? LIMIT 1");
+    q.addBindValue(transferId); q.addBindValue(chunkIndex);
+    return q.exec() && q.next() ? q.value(0).toString() : QString{};
+}
+
+int Database::deliveredFileChunkCount(const QString &transferId) const {
+    QSqlQuery q(db_);
+    q.prepare("SELECT COUNT(*) FROM file_chunks fc WHERE fc.transfer_id=? AND EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=fc.message_id) AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=fc.message_id AND d.state<>'delivered')");
+    q.addBindValue(transferId);
+    return q.exec() && q.next() ? q.value(0).toInt() : 0;
+}
+
+int Database::totalFileChunkDeliveryCount(const QString &transferId) const {
+    QSqlQuery q(db_);
+    q.prepare("SELECT COUNT(*) FROM deliveries d JOIN file_chunks fc ON fc.message_id=d.message_id WHERE fc.transfer_id=?");
+    q.addBindValue(transferId);
+    return q.exec() && q.next() ? q.value(0).toInt() : 0;
+}
+
+int Database::deliveredFileChunkDeliveryCount(const QString &transferId) const {
+    QSqlQuery q(db_);
+    q.prepare("SELECT COUNT(*) FROM deliveries d JOIN file_chunks fc ON fc.message_id=d.message_id WHERE fc.transfer_id=? AND d.state='delivered'");
+    q.addBindValue(transferId);
+    return q.exec() && q.next() ? q.value(0).toInt() : 0;
+}
+
+void Database::cancelFileTransferQueues(const QString &transferId) {
+    QSqlQuery q(db_);
+    q.prepare("DELETE FROM outbox WHERE logical_id IN (SELECT message_id FROM file_chunks WHERE transfer_id=?)");
+    q.addBindValue(transferId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+    q.prepare("UPDATE file_transfers SET state='cancelled',updated_at_ms=? WHERE transfer_id=?");
+    q.addBindValue(QDateTime::currentMSecsSinceEpoch()); q.addBindValue(transferId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+}
+
+bool Database::conversationPinned(const QString &conversationId) const {
+    QSqlQuery q(db_);
+    q.prepare("SELECT pinned FROM conversation_state WHERE conversation_id=?");
+    q.addBindValue(conversationId);
+    return q.exec() && q.next() && q.value(0).toInt() != 0;
+}
+
+void Database::setConversationPinned(const QString &conversationId, bool pinned) {
+    if (conversationId.isEmpty()) return;
+    QSqlQuery q(db_);
+    q.prepare("INSERT OR IGNORE INTO conversation_state(conversation_id) VALUES(?)");
+    q.addBindValue(conversationId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+    q.prepare("UPDATE conversation_state SET pinned=? WHERE conversation_id=?");
+    q.addBindValue(pinned ? 1 : 0); q.addBindValue(conversationId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+}
+
+int Database::conversationUnreadCount(const QString &conversationId) const {
+    QSqlQuery q(db_);
+    q.prepare("SELECT unread_count FROM conversation_state WHERE conversation_id=?");
+    q.addBindValue(conversationId);
+    return q.exec() && q.next() ? qMax(0, q.value(0).toInt()) : 0;
+}
+
+void Database::incrementConversationUnread(const QString &conversationId) {
+    if (conversationId.isEmpty()) return;
+    QSqlQuery q(db_);
+    q.prepare("INSERT OR IGNORE INTO conversation_state(conversation_id) VALUES(?)");
+    q.addBindValue(conversationId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+    q.prepare("UPDATE conversation_state SET unread_count=unread_count+1 WHERE conversation_id=?");
+    q.addBindValue(conversationId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+}
+
+void Database::markConversationRead(const QString &conversationId, qint64 readAtMs) {
+    if (conversationId.isEmpty()) return;
+    QSqlQuery q(db_);
+    q.prepare("INSERT OR IGNORE INTO conversation_state(conversation_id) VALUES(?)");
+    q.addBindValue(conversationId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+    q.prepare("UPDATE conversation_state SET unread_count=0,last_read_ms=? WHERE conversation_id=?");
+    q.addBindValue(readAtMs); q.addBindValue(conversationId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+}
+
+void Database::markConversationUnread(const QString &conversationId) {
+    if (conversationId.isEmpty()) return;
+    QSqlQuery q(db_);
+    q.prepare("INSERT OR IGNORE INTO conversation_state(conversation_id) VALUES(?)");
+    q.addBindValue(conversationId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+    q.prepare("UPDATE conversation_state SET unread_count=CASE WHEN unread_count<1 THEN 1 ELSE unread_count END WHERE conversation_id=?");
+    q.addBindValue(conversationId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+}
+
+QString Database::conversationDraft(const QString &conversationId) const {
+    QSqlQuery q(db_);
+    q.prepare("SELECT draft FROM conversation_state WHERE conversation_id=?");
+    q.addBindValue(conversationId);
+    return q.exec() && q.next() ? q.value(0).toString() : QString{};
+}
+
+void Database::setConversationDraft(const QString &conversationId, const QString &draft) {
+    if (conversationId.isEmpty()) return;
+    QSqlQuery q(db_);
+    q.prepare("INSERT OR IGNORE INTO conversation_state(conversation_id) VALUES(?)");
+    q.addBindValue(conversationId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
+    q.prepare("UPDATE conversation_state SET draft=? WHERE conversation_id=?");
+    q.addBindValue(nonNullText(draft.left(8192))); q.addBindValue(conversationId);
+    if (!q.exec()) throw std::runtime_error(q.lastError().text().toStdString());
 }
 
 void Database::deleteMessage(const QString &messageId) {
@@ -198,6 +494,9 @@ void Database::deleteMessage(const QString &messageId) {
     q.addBindValue(messageId);
     if (!q.exec()) { db_.rollback(); throw std::runtime_error(q.lastError().text().toStdString()); }
     q.prepare("DELETE FROM deliveries WHERE message_id=?");
+    q.addBindValue(messageId);
+    if (!q.exec()) { db_.rollback(); throw std::runtime_error(q.lastError().text().toStdString()); }
+    q.prepare("DELETE FROM message_edits WHERE message_id=?");
     q.addBindValue(messageId);
     if (!q.exec()) { db_.rollback(); throw std::runtime_error(q.lastError().text().toStdString()); }
     q.prepare("DELETE FROM messages WHERE id=?");

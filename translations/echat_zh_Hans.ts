@@ -667,5 +667,257 @@ La richiesta verra' cifrata e ritentata anche se un destinatario e' temporaneame
             <source>EChat compilato senza MsQuic</source>
             <translation>此版本未包含 MsQuic</translation>
         </message>
+        <message>
+            <source>Apri EChat Full</source>
+            <translation>打开 EChat 完整版</translation>
+        </message>
+        <message>
+            <source>Apri EChat Light</source>
+            <translation>打开 EChat 精简版</translation>
+        </message>
+        <message>
+            <source>Notifiche desktop</source>
+            <translation>桌面通知</translation>
+        </message>
+        <message>
+            <source>Esci</source>
+            <translation>退出</translation>
+        </message>
+        <message>
+            <source>%1 ha inviato 📎 %2</source>
+            <translation>%1 发送了 📎 %2</translation>
+        </message>
+        <message>
+            <source>Allega file</source>
+            <translation>附加文件</translation>
+        </message>
+        <message>
+            <source>Allega file · max 64 MiB</source>
+            <translation>附加文件 · 最大 64 MiB</translation>
+        </message>
+        <message>
+            <source>Annulla risposta</source>
+            <translation>取消回复</translation>
+        </message>
+        <message>
+            <source>Scrivi un messaggio… oppure trascina qui un file</source>
+            <translation>输入消息…或将文件拖到此处</translation>
+        </message>
+        <message>
+            <source>📎 File</source>
+            <translation>📎 文件</translation>
+        </message>
+        <message>
+            <source>Trasferimenti</source>
+            <translation>传输</translation>
+        </message>
+        <message>
+            <source>Bozza: %1</source>
+            <translation>草稿：%1</translation>
+        </message>
+        <message>
+            <source>Rimuovi dai fissati</source>
+            <translation>取消置顶</translation>
+        </message>
+        <message>
+            <source>Fissa in alto</source>
+            <translation>置顶</translation>
+        </message>
+        <message>
+            <source>Segna come letto</source>
+            <translation>标记为已读</translation>
+        </message>
+        <message>
+            <source>Segna come non letto</source>
+            <translation>标记为未读</translation>
+        </message>
+        <message>
+            <source>Apri conversazione</source>
+            <translation>打开会话</translation>
+        </message>
+        <message>
+            <source> · modificato</source>
+            <translation> · 已编辑</translation>
+        </message>
+        <message>
+            <source>Nessun trasferimento</source>
+            <translation>暂无传输</translation>
+        </message>
+        <message>
+            <source>Nessun file in questa chat</source>
+            <translation>此会话中没有文件</translation>
+        </message>
+        <message>
+            <source>Doppio click disponibile quando il file è locale/completo</source>
+            <translation>文件位于本地或传输完成后可双击打开</translation>
+        </message>
+        <message>
+            <source>Invia file con EChat</source>
+            <translation>通过 EChat 发送文件</translation>
+        </message>
+        <message>
+            <source>File non accodato: limite 64 MiB o file non accessibile</source>
+            <translation>文件未加入队列：超过 64 MiB 限制或无法访问</translation>
+        </message>
+        <message>
+            <source>%1 accodato · E2EE · resume automatico</source>
+            <translation>%1 已加入队列 · E2EE · 自动续传</translation>
+        </message>
+        <message>
+            <source>Drag &amp; drop: %1 file accodati, %2 ignorati</source>
+            <translation>拖放：%1 个文件已加入队列，%2 个已忽略</translation>
+        </message>
+        <message>
+            <source>Rispondi a %1 · %2</source>
+            <translation>回复 %1 · %2</translation>
+        </message>
+        <message>
+            <source>Modifica messaggio</source>
+            <translation>编辑消息</translation>
+        </message>
+        <message>
+            <source>Testo:</source>
+            <translation>文本：</translation>
+        </message>
+        <message>
+            <source>Impossibile modificare il messaggio.</source>
+            <translation>无法编辑消息。</translation>
+        </message>
+        <message>
+            <source>Messaggio modificato; aggiornamento E2EE accodato</source>
+            <translation>消息已编辑；E2EE 更新已加入队列</translation>
+        </message>
+        <message>
+            <source>Impossibile accodare il file. Il limite attuale è 64 MiB.</source>
+            <translation>无法将文件加入队列。当前限制为 64 MiB。</translation>
+        </message>
+        <message>
+            <source>File accodato · E2EE · resume automatico</source>
+            <translation>文件已加入队列 · E2EE · 自动续传</translation>
+        </message>
+        <message>
+            <source> · &lt;a href="echat-reply:%1" style="color:#d9ddff;text-decoration:none;"&gt;Rispondi&lt;/a&gt;</source>
+            <translation> · &lt;a href="echat-reply:%1" style="color:#d9ddff;text-decoration:none;"&gt;回复&lt;/a&gt;</translation>
+        </message>
+        <message>
+            <source> · &lt;a href="echat-edit:%1" style="color:#d9ddff;text-decoration:none;"&gt;Modifica&lt;/a&gt;</source>
+            <translation> · &lt;a href="echat-edit:%1" style="color:#d9ddff;text-decoration:none;"&gt;编辑&lt;/a&gt;</translation>
+        </message>
+        <message>
+            <source> · &lt;a href="echat-openfile:%1" style="color:#d9ddff;text-decoration:none;"&gt;Apri&lt;/a&gt;</source>
+            <translation> · &lt;a href="echat-openfile:%1" style="color:#d9ddff;text-decoration:none;"&gt;打开&lt;/a&gt;</translation>
+        </message>
+        <message>
+            <source> · &lt;a href="echat-reply:%1" style="color:#dce1ff;text-decoration:none;"&gt;Rispondi&lt;/a&gt;</source>
+            <translation> · &lt;a href="echat-reply:%1" style="color:#dce1ff;text-decoration:none;"&gt;回复&lt;/a&gt;</translation>
+        </message>
+        <message>
+            <source> · &lt;a href="echat-edit:%1" style="color:#dce1ff;text-decoration:none;"&gt;Modifica&lt;/a&gt;</source>
+            <translation> · &lt;a href="echat-edit:%1" style="color:#dce1ff;text-decoration:none;"&gt;编辑&lt;/a&gt;</translation>
+        </message>
+        <message>
+            <source> · &lt;a href="echat-openfile:%1" style="color:#dce1ff;text-decoration:none;"&gt;Apri&lt;/a&gt;</source>
+            <translation> · &lt;a href="echat-openfile:%1" style="color:#dce1ff;text-decoration:none;"&gt;打开&lt;/a&gt;</translation>
+        </message>
+        <message>
+            <source>Dispositivi e connessioni</source>
+            <translation>设备与连接</translation>
+        </message>
+        <message>
+            <source>LAN e Wi-Fi: apri EChat su entrambi i dispositivi nella stessa rete. La ricerca è automatica.</source>
+            <translation>局域网和 Wi-Fi：在同一网络的两台设备上打开 EChat。应用会自动搜索。</translation>
+        </message>
+        <message>
+            <source>Cerca sulla LAN</source>
+            <translation>搜索局域网</translation>
+        </message>
+        <message>
+            <source>Apri chat</source>
+            <translation>打开会话</translation>
+        </message>
+        <message>
+            <source>Peer EChat raggiungibili: %1</source>
+            <translation>可连接的 EChat 联系人：%1</translation>
+        </message>
+        <message>
+            <source>Nessun peer LAN raggiungibile. Controlla rete e firewall.</source>
+            <translation>暂无可连接的局域网联系人。请检查网络和防火墙。</translation>
+        </message>
+        <message>
+            <source>Discovery LAN non disponibile.</source>
+            <translation>局域网搜索不可用。</translation>
+        </message>
+        <message>
+            <source>I dispositivi Bluetooth rilevati potrebbero non eseguire EChat. Associa prima i PC nel sistema operativo.</source>
+            <translation>检测到的蓝牙设备可能未运行 EChat。请先在系统设置中配对电脑。</translation>
+        </message>
+    </context>
+    <context>
+        <name>Extensions</name>
+        <message>
+            <source>Settings</source>
+            <translation>设置</translation>
+        </message>
+        <message>
+            <source>Language (restart required)</source>
+            <translation>语言（需要重启）</translation>
+        </message>
+        <message>
+            <source>Theme plugin (restart required)</source>
+            <translation>主题插件（需要重启）</translation>
+        </message>
+        <message>
+            <source>Restart EChat to apply changes.</source>
+            <translation>重启 EChat 以应用更改。</translation>
+        </message>
+        <message>
+            <source>System default</source>
+            <translation>系统默认</translation>
+        </message>
+        <message>
+            <source>Default</source>
+            <translation>默认</translation>
+        </message>
+        <message>
+            <source>Plugin diagnostics</source>
+            <translation>插件诊断</translation>
+        </message>
+        <message>
+            <source>No plugin errors.</source>
+            <translation>插件无错误。</translation>
+        </message>
+
+        <message>
+            <source>Event counters</source>
+            <translation>事件计数器</translation>
+        </message>
+        <message>
+            <source>Enable event counting</source>
+            <translation>启用事件计数</translation>
+        </message>
+        <message>
+            <source>Reset counter</source>
+            <translation>重置计数器</translation>
+        </message>
+        <message>
+            <source>Session count: %1</source>
+            <translation>本次会话计数：%1</translation>
+        </message>
+        <message>
+            <source>Allow this plugin to count event %1? No message content is shared.</source>
+            <translation>允许此插件统计事件 %1 吗？不会共享消息内容。</translation>
+        </message>
+        <message>
+        <source>Revoke all counter permissions</source>
+        <translation>撤销所有计数器权限</translation>
+    </message>
+        <message>
+        <source>Disable all counters and erase their saved permissions?</source>
+        <translation>停用所有计数器并清除已保存的权限？</translation>
+    </message>
+        <message>
+        <source>Could not save plugin permissions. Use safe mode on restart.</source>
+        <translation>无法保存插件权限。重启时请使用安全模式。</translation>
+    </message>
     </context>
 </TS>

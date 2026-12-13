@@ -1,0 +1,16 @@
+{
+  "src/core/Protocol.cpp": "7b02360e42b66650c28484d02efd9e16b5ce9fc2a2198b1507218526381eba1b",
+  "src/core/Protocol.h": "fd14d7fba8b7a2dbcb2bb288ac71db8de43eabd396436b91802b2997a5ee76b4",
+  "src/core/Types.h": "639c1bb893e6ba7211b28a15649549e9a3919983699e67c14daa13cd303cdb5e",
+  "src/crypto/CryptoEngine.cpp": "5e10f2494694b07c691819ebcc57e19937efa0628e9cb4fb7598a8d7f2d5bf95",
+  "src/crypto/CryptoEngine.h": "579225a61ad012ae2bd7179599e9061d48d8811908b69f90615b98610223506e",
+  "src/storage/Database.cpp": "1e4ec380067905585754edbabed067e90cb4dd2c1f440f3403ed01aad84b9dd0",
+  "src/storage/Database.h": "9940b12b699d6bf3c6378ea40e2e85bdf49d0f4802c2d8d66543cc45029fc36d",
+  "src/transport/Transport.h": "ad7b8f9562378518e47d52ee7a4f338231f56f8e0e56a3c6128817c986fcc32b",
+  "src/transport/TransportManager.cpp": "5e8df41bf201e4c42ca0a852179c6c2c8d16e779d0fcc3319b02df7cc8af170c",
+  "src/transport/TransportManager.h": "46d5842cdcbfbf28c1b035274b6211ae7bb1025b8d3da5e959e96fb264705703",
+  "src/transport/internet/RelayTransport.cpp": "539d08d8d51224e4d1d35ab1e58feabd8224b7373dd43addfda72f9314da9efd",
+  "src/transport/internet/RelayTransport.h": "a36f81fc668a0a79ec0625a310e0d27ef7ab6ba7a7008f70b48f229787c48380",
+  "tests/CryptoSelfTest.cpp": "c73fb18ef2e397d3f8eb7e22a7852ed49dd7a701dfcbb7ecdc97cc6e3e0f522a",
+  "tests/ReliabilitySelfTest.cpp": "c7d012ff7c2d818e96e006ec44ccea0b5097a6be485d8dd7630f7b2eca1ad8bf"
+}

@@ -1,0 +1,2 @@
+QToolTip { background: #101010; color: #ffffff; border: 2px solid #ffffff; }
+QDialog QPushButton:default { border: 2px solid #ffffff; }

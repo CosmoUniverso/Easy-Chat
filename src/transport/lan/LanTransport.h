@@ -21,6 +21,7 @@ public:
     bool peerReachable(const Peer &peer) const override;
     void start() override;
     void stop() override;
+    bool requestDiscovery() override;
     bool sendFrame(const Peer &peer, const QByteArray &frame) override;
     QString linkDescription(const Peer &peer) const override;
     int linkCost(const Peer &peer) const override;

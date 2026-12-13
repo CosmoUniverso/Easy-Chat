@@ -7,25 +7,48 @@ namespace ec {
 
 TransportManager::TransportManager(QObject *parent) : QObject(parent) {}
 
-void TransportManager::addTransport(Transport *transport) {
-    transports_[static_cast<int>(transport->type())] = transport;
+bool TransportManager::addTransport(Transport *transport) {
+    if (!transport || sealed_ || transport->thread() != thread()) return false;
+    const auto type = transport->type();
+    switch (type) {
+    case TransportType::Bluetooth: case TransportType::Lan: case TransportType::Internet: break;
+    default: return false;
+    }
+    const int key = static_cast<int>(type);
+    if (transports_.contains(key)) return false;
+    transports_.insert(key, QPointer<Transport>(transport));
     connect(transport, &Transport::bytesReceived, this,
-            [this, transport](const QString &key, const QByteArray &bytes) {
-                emit bytesReceived(transport->type(), key, bytes);
+            [this, type](const QString &key, const QByteArray &bytes) {
+                if (running_) emit bytesReceived(type, key, bytes);
             });
     connect(transport, &Transport::statusMessage, this, &TransportManager::statusMessage);
+    return true;
 }
 
 void TransportManager::setIdentity(const LocalIdentity &identity) {
-    for (auto *t : transports_) t->setIdentity(identity);
+    for (const auto &t : transports_) if (t) t->setIdentity(identity);
 }
 
-void TransportManager::startAll() { for (auto *t : transports_) t->start(); }
-void TransportManager::stopAll() { for (auto *t : transports_) t->stop(); }
+void TransportManager::startAll() {
+    if (running_) return;
+    sealed_ = true;
+    running_ = true;
+    for (const auto &t : transports_) if (t) t->start();
+}
+void TransportManager::stopAll() {
+    if (!running_) return;
+    running_ = false;
+    for (const auto &t : transports_) if (t) t->stop();
+}
+
+bool TransportManager::requestDiscovery(TransportType type) {
+    auto *t = transports_.value(static_cast<int>(type)).data();
+    return running_ && t && t->localAvailable() && t->requestDiscovery();
+}
 
 bool TransportManager::routeAvailable(const Peer &peer, TransportType type) const {
-    auto *t = transports_.value(static_cast<int>(type), nullptr);
-    if (!t || !t->localAvailable() || !t->peerReachable(peer)) return false;
+    auto *t = transports_.value(static_cast<int>(type)).data();
+    if (!running_ || !t || !t->localAvailable() || !t->peerReachable(peer)) return false;
     switch (type) {
     case TransportType::Bluetooth: return peer.connectivity.bluetoothCapable;
     case TransportType::Lan: return peer.connectivity.lanCapable;
@@ -53,8 +76,9 @@ int TransportManager::policyBias(TransportType type, TransportPolicy policy) con
 
 int TransportManager::routeCost(const Peer &peer, TransportType type, TransportPolicy policy) const {
     if (!routeAvailable(peer, type)) return 1000000;
-    auto *t = transports_.value(static_cast<int>(type), nullptr);
-    return qMax(0, t->linkCost(peer) + policyBias(type, policy));
+    auto *t = transports_.value(static_cast<int>(type)).data();
+    const qint64 cost = qint64(t->linkCost(peer)) + policyBias(type, policy);
+    return int(qBound(qint64(0), cost, qint64(999999)));
 }
 
 QList<TransportType> TransportManager::candidates(const Peer &peer, TransportPolicy policy) const {
@@ -82,14 +106,14 @@ QString TransportManager::bestRouteDescription(const Peer &peer, TransportPolicy
     }
     const auto type = list.first();
     if (cost) *cost = routeCost(peer, type, policy);
-    auto *t = transports_.value(static_cast<int>(type), nullptr);
+    auto *t = transports_.value(static_cast<int>(type)).data();
     return t ? t->linkDescription(peer) : transportName(type);
 }
 
 bool TransportManager::send(const Peer &peer, const QByteArray &bytes, TransportPolicy policy,
                             TransportType *used, QString *description) {
     for (auto type : candidates(peer, policy)) {
-        auto *t = transports_.value(static_cast<int>(type), nullptr);
+        auto *t = transports_.value(static_cast<int>(type)).data();
         if (t && t->sendFrame(peer, bytes)) {
             if (used) *used = type;
             if (description) *description = t->linkDescription(peer);

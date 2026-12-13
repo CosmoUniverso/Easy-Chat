@@ -1,3 +1,5 @@
+#include "ui/DeviceDiscovery.h"
+#include <QCoreApplication>
 #include "ui/FullMainWindow.h"
 
 #include "core/ConversationManager.h"
@@ -6,18 +8,30 @@
 #include "transport/TransportManager.h"
 #include "transport/bluetooth/BluetoothTransport.h"
 
-#include <QCoreApplication>
 #include <QAbstractItemView>
 #include <QComboBox>
+#include <QDate>
 #include <QDateTime>
+#include <QDesktopServices>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileInfo>
+#include <QFileDialog>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
+#include <QImageReader>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QMimeData>
+#include <QMenu>
+#include <QShortcut>
+#include <QKeySequence>
+#include <QSignalBlocker>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QTextBrowser>
@@ -49,6 +63,37 @@ QString transportSummary(const RouteState &routes) {
     return available.isEmpty() ? QCoreApplication::translate("EChat", "offline") : available.join(QStringLiteral(" + "));
 }
 
+QString humanBytes(qint64 bytes) {
+    if (bytes < 1024) return QStringLiteral("%1 B").arg(bytes);
+    if (bytes < 1024 * 1024) return QStringLiteral("%1 KiB").arg(bytes / 1024.0, 0, 'f', 1);
+    return QStringLiteral("%1 MiB").arg(bytes / (1024.0 * 1024.0), 0, 'f', 1);
+}
+
+QString messagePreview(const Message &message) {
+    if (message.kind == QStringLiteral("file"))
+        return QStringLiteral("📎 %1").arg(message.fileName.isEmpty() ? QStringLiteral("file") : message.fileName);
+    return message.text.simplified();
+}
+
+bool isPreviewableImage(const FileTransfer &transfer) {
+    if (transfer.localPath.isEmpty()) return false;
+    if (transfer.direction == FileTransferDirection::Incoming && transfer.state != QStringLiteral("received")) return false;
+    if (!QFileInfo::exists(transfer.localPath)) return false;
+    return transfer.mimeType.startsWith(QStringLiteral("image/"), Qt::CaseInsensitive);
+}
+
+QString transferDirectionSymbol(const FileTransfer &transfer) {
+    return transfer.direction == FileTransferDirection::Outgoing ? QStringLiteral("↑") : QStringLiteral("↓");
+}
+
+QSize previewImageSize(const FileTransfer &transfer) {
+    QImageReader reader(transfer.localPath);
+    QSize size = reader.size();
+    if (!size.isValid()) return QSize(300, 200);
+    size.scale(QSize(320, 240), Qt::KeepAspectRatio);
+    return size;
+}
+
 } // namespace
 
 FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &crypto, PeerManager &peers,
@@ -57,6 +102,7 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
     : QMainWindow(parent), identity_(identity), crypto_(crypto), peers_(peers), conversations_(conversations),
       transports_(transports), bluetooth_(bluetooth) {
     setWindowTitle(QCoreApplication::translate("EChat", "EChat Full — Easy Chat"));
+    setAcceptDrops(true);
     resize(1480, 900);
     setMinimumSize(1120, 680);
 
@@ -89,10 +135,12 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
 
     auto *newChatRail = makeRailButton(QStringLiteral("+C"), QCoreApplication::translate("EChat", "Nuova chat"));
     auto *newGroupRail = makeRailButton(QStringLiteral("+G"), QCoreApplication::translate("EChat", "Nuovo gruppo"));
-    auto *bluetoothRail = makeRailButton(QStringLiteral("BT"), QCoreApplication::translate("EChat", "Bluetooth"));
+    auto *bluetoothRail = makeRailButton(QStringLiteral("NET"), QCoreApplication::translate("EChat", "Dispositivi e connessioni"));
+    auto *fileRail = makeRailButton(QStringLiteral("📎"), QCoreApplication::translate("EChat", "Allega file"));
     auto *lightRail = makeRailButton(QStringLiteral("L"), QCoreApplication::translate("EChat", "Passa a EChat Light"));
     railLayout->addWidget(newChatRail, 0, Qt::AlignHCenter);
     railLayout->addWidget(newGroupRail, 0, Qt::AlignHCenter);
+    railLayout->addWidget(fileRail, 0, Qt::AlignHCenter);
     railLayout->addWidget(bluetoothRail, 0, Qt::AlignHCenter);
     railLayout->addStretch();
     railLayout->addWidget(lightRail, 0, Qt::AlignHCenter);
@@ -146,6 +194,8 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
     conversationList_ = new QListWidget;
     conversationList_->setObjectName("fullConversationList");
     conversationList_->setSpacing(4);
+    conversationList_->setContextMenuPolicy(Qt::CustomContextMenu);
+    conversationList_->setAcceptDrops(false);
     side->addWidget(conversationList_, 1);
 
     auto *newRow = new QHBoxLayout;
@@ -197,21 +247,48 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
     messages_->setObjectName("fullMessages");
     messages_->setOpenLinks(false);
     messages_->setOpenExternalLinks(false);
+    messages_->setAcceptDrops(false);
     chatLayout->addWidget(messages_, 1);
 
     auto *composerWrap = new QWidget;
     composerWrap->setObjectName("fullComposerWrap");
-    auto *composer = new QHBoxLayout(composerWrap);
-    composer->setContentsMargins(20, 14, 20, 16);
+    auto *composerColumn = new QVBoxLayout(composerWrap);
+    composerColumn->setContentsMargins(20, 10, 20, 16);
+    composerColumn->setSpacing(8);
+
+    replyBar_ = new QWidget;
+    replyBar_->setObjectName(QStringLiteral("replyBar"));
+    auto *replyLayout = new QHBoxLayout(replyBar_);
+    replyLayout->setContentsMargins(10, 7, 8, 7);
+    replyLayout->setSpacing(8);
+    replyLabel_ = new QLabel;
+    replyLabel_->setObjectName(QStringLiteral("replyLabel"));
+    replyLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto *cancelReplyButton = new QPushButton(QStringLiteral("×"));
+    cancelReplyButton->setObjectName(QStringLiteral("replyCancel"));
+    cancelReplyButton->setToolTip(QCoreApplication::translate("EChat", "Annulla risposta"));
+    cancelReplyButton->setFixedSize(28, 26);
+    replyLayout->addWidget(replyLabel_, 1);
+    replyLayout->addWidget(cancelReplyButton);
+    replyBar_->setVisible(false);
+    composerColumn->addWidget(replyBar_);
+
+    auto *composer = new QHBoxLayout;
+    composer->setContentsMargins(0, 0, 0, 0);
     composer->setSpacing(10);
     messageEdit_ = new QLineEdit;
     messageEdit_->setObjectName("fullMessageEdit");
-    messageEdit_->setPlaceholderText(QCoreApplication::translate("EChat", "Scrivi un messaggio…"));
+    messageEdit_->setPlaceholderText(QCoreApplication::translate("EChat", "Scrivi un messaggio… oppure trascina qui un file"));
+    messageEdit_->setAcceptDrops(false);
+    auto *attachButton = new QPushButton(QCoreApplication::translate("EChat", "📎 File"));
+    attachButton->setObjectName("secondaryButton");
     auto *sendButton = new QPushButton(QCoreApplication::translate("EChat", "Invia"));
     sendButton->setObjectName("primaryButton");
     sendButton->setMinimumWidth(94);
+    composer->addWidget(attachButton);
     composer->addWidget(messageEdit_, 1);
     composer->addWidget(sendButton);
+    composerColumn->addLayout(composer);
     chatLayout->addWidget(composerWrap);
 
     statusLabel_ = new QLabel(QCoreApplication::translate("EChat", "Pronto"));
@@ -223,7 +300,7 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
     auto *details = new QWidget;
     details->setObjectName("detailsPanel");
     details->setMinimumWidth(270);
-    details->setMaximumWidth(330);
+    details->setMaximumWidth(360);
     auto *detailsLayout = new QVBoxLayout(details);
     detailsLayout->setContentsMargins(18, 18, 18, 18);
     detailsLayout->setSpacing(10);
@@ -272,6 +349,22 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
     securityLayout->addWidget(securityLabel_);
     detailsLayout->addWidget(securityCard);
 
+    auto *transfersCard = new QWidget;
+    transfersCard->setObjectName("infoCard");
+    auto *transfersLayout = new QVBoxLayout(transfersCard);
+    transfersLayout->setContentsMargins(12, 12, 12, 12);
+    transfersLayout->setSpacing(6);
+    auto *transfersTitle = new QLabel(QCoreApplication::translate("EChat", "Trasferimenti"));
+    transfersTitle->setObjectName("cardTitle");
+    transfersList_ = new QListWidget;
+    transfersList_->setObjectName("transfersList");
+    transfersList_->setMaximumHeight(190);
+    transfersList_->setSelectionMode(QAbstractItemView::SingleSelection);
+    transfersList_->setAcceptDrops(false);
+    transfersLayout->addWidget(transfersTitle);
+    transfersLayout->addWidget(transfersList_);
+    detailsLayout->addWidget(transfersCard);
+
     auto *membersCard = new QWidget;
     membersCard->setObjectName("infoCard");
     auto *membersLayout = new QVBoxLayout(membersCard);
@@ -282,11 +375,12 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
     membersList_ = new QListWidget;
     membersList_->setObjectName("membersList");
     membersList_->setSelectionMode(QAbstractItemView::NoSelection);
+    membersList_->setAcceptDrops(false);
     membersLayout->addWidget(membersTitle);
     membersLayout->addWidget(membersList_);
     detailsLayout->addWidget(membersCard, 1);
 
-    auto *bluetoothButton = new QPushButton(QCoreApplication::translate("EChat", "Cerca dispositivi Bluetooth"));
+    auto *bluetoothButton = new QPushButton(QCoreApplication::translate("EChat", "Dispositivi e connessioni"));
     bluetoothButton->setObjectName("secondaryButton");
     detailsLayout->addWidget(bluetoothButton);
 
@@ -303,16 +397,36 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
     connect(newChatRail, &QPushButton::clicked, this, &FullMainWindow::createDirectChat);
     connect(newGroupRail, &QPushButton::clicked, this, &FullMainWindow::createGroup);
     connect(bluetoothRail, &QPushButton::clicked, this, &FullMainWindow::openBluetoothScanner);
+    connect(fileRail, &QPushButton::clicked, this, &FullMainWindow::sendFileFromDialog);
     connect(bluetoothButton, &QPushButton::clicked, this, &FullMainWindow::openBluetoothScanner);
+    connect(transfersList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
+        if (!item) return;
+        const QString transferId = item->data(Qt::UserRole).toString();
+        if (!transferId.isEmpty()) openFileFromLink(transferId);
+    });
+    connect(attachButton, &QPushButton::clicked, this, &FullMainWindow::sendFileFromDialog);
     connect(newChatButton, &QPushButton::clicked, this, &FullMainWindow::createDirectChat);
     connect(newGroupButton, &QPushButton::clicked, this, &FullMainWindow::createGroup);
     connect(accountButton, &QPushButton::clicked, this, &FullMainWindow::openAccountSettings);
     connect(manageGroupButton_, &QPushButton::clicked, this, &FullMainWindow::manageCurrentGroup);
+    connect(cancelReplyButton, &QPushButton::clicked, this, &FullMainWindow::cancelReply);
 
     connect(allFilterButton_, &QPushButton::clicked, this, [this] { setConversationFilter(0); });
     connect(directFilterButton_, &QPushButton::clicked, this, [this] { setConversationFilter(1); });
     connect(groupFilterButton_, &QPushButton::clicked, this, [this] { setConversationFilter(2); });
     connect(searchEdit_, &QLineEdit::textChanged, this, [this] { refreshConversations(); });
+    connect(conversationList_, &QListWidget::customContextMenuRequested, this, &FullMainWindow::openConversationContextMenu);
+
+    auto *searchShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+K")), this);
+    connect(searchShortcut, &QShortcut::activated, this, [this] { searchEdit_->setFocus(); searchEdit_->selectAll(); });
+    auto *chatShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+N")), this);
+    connect(chatShortcut, &QShortcut::activated, this, &FullMainWindow::createDirectChat);
+    auto *groupShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+N")), this);
+    connect(groupShortcut, &QShortcut::activated, this, &FullMainWindow::createGroup);
+    auto *lightShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+L")), this);
+    connect(lightShortcut, &QShortcut::activated, this, switchToLight);
+    auto *fileShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F")), this);
+    connect(fileShortcut, &QShortcut::activated, this, &FullMainWindow::sendFileFromDialog);
 
     connect(conversationList_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *current) {
         if (current) selectConversation(current->data(Qt::UserRole).toString());
@@ -322,11 +436,15 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
         if (currentConversationId_.isEmpty()) return;
         const QString text = messageEdit_->text().trimmed();
         if (text.isEmpty()) return;
-        conversations_.sendMessage(currentConversationId_, text, selectedPolicy());
+        if (!conversations_.sendMessage(currentConversationId_, text, selectedPolicy(), replyToMessageId_)) return;
         messageEdit_->clear();
+        cancelReply();
         refreshMessages();
     });
     connect(messageEdit_, &QLineEdit::returnPressed, sendButton, &QPushButton::click);
+    connect(messageEdit_, &QLineEdit::textChanged, this, [this](const QString &text) {
+        if (!currentConversationId_.isEmpty()) conversations_.setConversationDraft(currentConversationId_, text);
+    });
 
     connect(policyBox_, &QComboBox::currentIndexChanged, this, [this] {
         refreshRouteStatus();
@@ -336,8 +454,16 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
 
     connect(messages_, &QTextBrowser::anchorClicked, this, [this](const QUrl &url) {
         const QString raw = url.toString();
-        const QString prefix = QStringLiteral("echat-delete:");
-        if (raw.startsWith(prefix)) deleteMessageFromLink(raw.mid(prefix.size()));
+        const QString deletePrefix = QStringLiteral("echat-delete:");
+        const QString editPrefix = QStringLiteral("echat-edit:");
+        const QString replyPrefix = QStringLiteral("echat-reply:");
+        const QString jumpPrefix = QStringLiteral("echat-jump:");
+        const QString openFilePrefix = QStringLiteral("echat-openfile:");
+        if (raw.startsWith(deletePrefix)) deleteMessageFromLink(raw.mid(deletePrefix.size()));
+        else if (raw.startsWith(editPrefix)) editMessageFromLink(raw.mid(editPrefix.size()));
+        else if (raw.startsWith(replyPrefix)) beginReply(raw.mid(replyPrefix.size()));
+        else if (raw.startsWith(jumpPrefix)) messages_->scrollToAnchor(raw.mid(jumpPrefix.size()));
+        else if (raw.startsWith(openFilePrefix)) openFileFromLink(raw.mid(openFilePrefix.size()));
     });
 
     connect(&conversations_, &ConversationManager::conversationUpdated, this, [this](const Conversation &conversation) {
@@ -349,10 +475,27 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
         }
     });
     connect(&conversations_, &ConversationManager::messageAdded, this, [this](const Message &message) {
+        if (message.conversationId == currentConversationId_ && isVisible()) {
+            conversations_.markConversationRead(message.conversationId);
+            refreshMessages();
+        }
         refreshConversations();
-        if (message.conversationId == currentConversationId_) refreshMessages();
     });
-    connect(&conversations_, &ConversationManager::messageRemoved, this, [this](const QString &conversationId, const QString &) {
+    connect(&conversations_, &ConversationManager::messageUpdated, this, [this](const Message &message) {
+        if (message.conversationId == currentConversationId_) refreshMessages();
+        refreshConversations();
+    });
+    connect(&conversations_, &ConversationManager::fileTransferUpdated, this, [this](const QString &) {
+        refreshMessages();
+        refreshTransfers();
+        refreshConversations();
+        refreshRouteStatus();
+    });
+    connect(&conversations_, &ConversationManager::conversationLocalStateChanged, this, [this](const QString &) {
+        refreshConversations();
+    });
+    connect(&conversations_, &ConversationManager::messageRemoved, this, [this](const QString &conversationId, const QString &messageId) {
+        if (messageId == replyToMessageId_) cancelReply();
         if (conversationId == currentConversationId_) refreshMessages();
         refreshRouteStatus();
     });
@@ -391,6 +534,7 @@ FullMainWindow::FullMainWindow(const LocalIdentity &identity, CryptoEngine &cryp
 
     refreshConversations();
     refreshDetails();
+    refreshTransfers();
 }
 
 void FullMainWindow::applyTheme() {
@@ -401,6 +545,10 @@ void FullMainWindow::applyTheme() {
         #detailsPanel { background:#151820; border-left:1px solid #292e38; }
         #fullHeader { background:#13161c; border-bottom:1px solid #292e38; }
         #fullComposerWrap { background:#13161c; border-top:1px solid #292e38; }
+        #replyBar { background:#202631; border:1px solid #343c49; border-left:3px solid #6d78ff; border-radius:8px; }
+        #replyLabel { color:#cbd3df; font-size:11px; }
+        #replyCancel { background:transparent; color:#aeb7c5; border:none; border-radius:6px; padding:0; font-size:17px; }
+        #replyCancel:hover { background:#303743; color:#ffffff; }
         #fullStatus { background:#0d0f13; color:#8993a3; font-size:11px; }
 
         #railLogo { background:#5865f2; color:#ffffff; border-radius:16px; font-weight:900; font-size:16px; padding:8px; }
@@ -420,12 +568,15 @@ void FullMainWindow::applyTheme() {
         }
         #fullMessageEdit { font-size:14px; padding:12px 14px; }
 
-        #fullConversationList, #membersList { background:transparent; color:#e4e8ee; border:none; outline:none; }
+        #fullConversationList, #membersList, #transfersList { background:transparent; color:#e4e8ee; border:none; outline:none; }
         #fullConversationList::item { padding:12px 10px; border-radius:10px; }
         #fullConversationList::item:hover { background:#222731; }
         #fullConversationList::item:selected { background:#30384a; color:#ffffff; }
         #membersList::item { padding:7px 4px; border-radius:7px; }
         #membersList::item:hover { background:#20242d; }
+        #transfersList::item { padding:7px 5px; border-radius:7px; }
+        #transfersList::item:hover { background:#20242d; }
+        #transfersList::item:selected { background:#2c3445; color:#ffffff; }
 
         #fullMessages { background:#0f1115; color:#edf0f5; border:none; padding:18px; }
         #infoCard { background:#1c2028; border:1px solid #2c323e; border-radius:12px; }
@@ -462,7 +613,13 @@ void FullMainWindow::refreshConversations() {
     conversationList_->clear();
 
     auto list = conversations_.conversations();
-    std::sort(list.begin(), list.end(), [](const Conversation &a, const Conversation &b) {
+    std::sort(list.begin(), list.end(), [this](const Conversation &a, const Conversation &b) {
+        const bool pinnedA = conversations_.conversationPinned(a.id);
+        const bool pinnedB = conversations_.conversationPinned(b.id);
+        if (pinnedA != pinnedB) return pinnedA > pinnedB;
+        const qint64 activityA = conversations_.lastActivityMs(a.id);
+        const qint64 activityB = conversations_.lastActivityMs(b.id);
+        if (activityA != activityB) return activityA > activityB;
         return a.name.toLower() < b.name.toLower();
     });
 
@@ -470,26 +627,93 @@ void FullMainWindow::refreshConversations() {
         if (conversationFilter_ == 1 && conversation.type != ConversationType::Direct) continue;
         if (conversationFilter_ == 2 && conversation.type != ConversationType::Group) continue;
         QString title = conversation.name.isEmpty() ? conversation.id.left(8) : conversation.name;
-        if (!filter.isEmpty() && !title.contains(filter, Qt::CaseInsensitive)) continue;
+        const Message latest = conversations_.latestMessage(conversation.id);
+        const QString draft = conversations_.conversationDraft(conversation.id).trimmed();
+        const int unread = conversations_.unreadCount(conversation.id);
+        const bool pinned = conversations_.conversationPinned(conversation.id);
 
-        QString subtitle;
-        if (conversation.type == ConversationType::Group) {
-            subtitle = QCoreApplication::translate("EChat", "Gruppo · %1 membri").arg(conversation.memberIds.size());
+        QString searchHaystack = title;
+        const QString latestPreview = messagePreview(latest);
+        if (!latestPreview.isEmpty()) searchHaystack += QStringLiteral(" ") + latestPreview;
+        if (!filter.isEmpty() && !searchHaystack.contains(filter, Qt::CaseInsensitive)) continue;
+
+        QString preview;
+        if (!draft.isEmpty()) {
+            QString compact = draft.simplified();
+            if (compact.size() > 46) compact = compact.left(43) + QStringLiteral("...");
+            preview = QCoreApplication::translate("EChat", "Bozza: %1").arg(compact);
+        } else if (!latest.id.isEmpty()) {
+            QString compact = messagePreview(latest);
+            if (compact.size() > 46) compact = compact.left(43) + QStringLiteral("...");
+            QString sender;
+            if (latest.senderId == identity_.userId) sender = QStringLiteral("Tu: ");
+            else if (conversation.type == ConversationType::Group && peers_.hasPeer(latest.senderId))
+                sender = displayNameForPeer(peers_.peer(latest.senderId)) + QStringLiteral(": ");
+            preview = sender + compact;
         } else {
-            for (const auto &id : conversation.memberIds) {
-                if (id == identity_.userId || !peers_.hasPeer(id)) continue;
-                subtitle = transportSummary(transports_.routesFor(peers_.peer(id)));
-                break;
-            }
-            if (subtitle.isEmpty()) subtitle = QCoreApplication::translate("EChat", "Chat diretta");
+            preview = conversation.type == ConversationType::Group
+                          ? QCoreApplication::translate("EChat", "Gruppo · %1 membri").arg(conversation.memberIds.size())
+                          : QCoreApplication::translate("EChat", "Chat diretta");
         }
 
-        const QString prefix = conversation.type == ConversationType::Group ? QStringLiteral("#  ") : QStringLiteral("●  ");
-        auto *item = new QListWidgetItem(QStringLiteral("%1%2\n   %3").arg(prefix).arg(title).arg(subtitle), conversationList_);
+        QString timeText;
+        const qint64 activity = conversations_.lastActivityMs(conversation.id);
+        if (activity > 0) {
+            const QDateTime when = QDateTime::fromMSecsSinceEpoch(activity).toLocalTime();
+            const QDate today = QDate::currentDate();
+            timeText = when.date() == today ? when.toString(QStringLiteral("HH:mm"))
+                                            : when.toString(QStringLiteral("dd/MM"));
+        }
+
+        const QString kindPrefix = conversation.type == ConversationType::Group ? QStringLiteral("# ") : QStringLiteral("● ");
+        const QString pinPrefix = pinned ? QStringLiteral("★ ") : QString();
+        const QString unreadSuffix = unread > 0 ? QStringLiteral("  [%1]").arg(unread) : QString();
+        const QString timeSuffix = timeText.isEmpty() ? QString() : QStringLiteral("   %1").arg(timeText);
+        auto *item = new QListWidgetItem(QStringLiteral("%1%2%3%4\n   %5%6")
+                                             .arg(pinPrefix, kindPrefix, title, unreadSuffix, preview, timeSuffix),
+                                         conversationList_);
         item->setData(Qt::UserRole, conversation.id);
-        item->setToolTip(conversation.id);
+        QString routeTip;
+        if (conversation.type == ConversationType::Direct) {
+            for (const auto &id : conversation.memberIds) {
+                if (id == identity_.userId || !peers_.hasPeer(id)) continue;
+                routeTip = transportSummary(transports_.routesFor(peers_.peer(id)));
+                break;
+            }
+        }
+        item->setToolTip(QStringLiteral("%1%2").arg(conversation.id,
+                         routeTip.isEmpty() ? QString() : QStringLiteral("\nRoute: %1").arg(routeTip)));
+        if (unread > 0) item->setData(Qt::UserRole + 1, unread);
         if (conversation.id == selected) conversationList_->setCurrentItem(item);
     }
+}
+
+void FullMainWindow::openConversationContextMenu(const QPoint &pos) {
+    auto *item = conversationList_ ? conversationList_->itemAt(pos) : nullptr;
+    if (!item) return;
+    const QString id = item->data(Qt::UserRole).toString();
+    if (id.isEmpty()) return;
+
+    QMenu menu(this);
+    const bool pinned = conversations_.conversationPinned(id);
+    QAction *pinAction = menu.addAction(pinned ? QCoreApplication::translate("EChat", "Rimuovi dai fissati") : QCoreApplication::translate("EChat", "Fissa in alto"));
+    const int unread = conversations_.unreadCount(id);
+    QAction *readAction = menu.addAction(unread > 0 ? QCoreApplication::translate("EChat", "Segna come letto") : QCoreApplication::translate("EChat", "Segna come non letto"));
+    menu.addSeparator();
+    QAction *openAction = menu.addAction(QCoreApplication::translate("EChat", "Apri conversazione"));
+    QAction *chosen = menu.exec(conversationList_->viewport()->mapToGlobal(pos));
+    if (!chosen) return;
+    if (chosen == pinAction) conversations_.setConversationPinned(id, !pinned);
+    else if (chosen == readAction) {
+        if (unread > 0) conversations_.markConversationRead(id);
+        else conversations_.markConversationUnread(id);
+    } else if (chosen == openAction) selectConversation(id);
+}
+
+void FullMainWindow::loadDraftForCurrentConversation() {
+    if (!messageEdit_) return;
+    const QSignalBlocker blocker(messageEdit_);
+    messageEdit_->setText(currentConversationId_.isEmpty() ? QString{} : conversations_.conversationDraft(currentConversationId_));
 }
 
 void FullMainWindow::activateConversation(const QString &id) {
@@ -498,10 +722,14 @@ void FullMainWindow::activateConversation(const QString &id) {
 }
 
 void FullMainWindow::selectConversation(const QString &id) {
+    if (id != currentConversationId_) cancelReply();
     currentConversationId_ = id;
+    conversations_.markConversationRead(id);
+    loadDraftForCurrentConversation();
     refreshHeader();
     refreshMessages();
     refreshDetails();
+    refreshTransfers();
     refreshRouteStatus();
     if (messageEdit_) messageEdit_->setFocus();
 }
@@ -542,9 +770,7 @@ void FullMainWindow::refreshHeader() {
 
 void FullMainWindow::refreshMessages() {
     if (currentConversationId_.isEmpty()) {
-        messages_->setHtml(QCoreApplication::translate("EChat", "<html><body style='font-family:sans-serif;background:#0f1115;color:#8f99a8;'>"
-            "<div style='text-align:center;margin-top:150px;font-size:15px;'>Scegli una chat dalla colonna a sinistra.</div>"
-            "</body></html>"));
+        messages_->setHtml(QCoreApplication::translate("EChat", "<html><body style='font-family:sans-serif;background:#0f1115;color:#8f99a8;'><div style='text-align:center;margin-top:150px;font-size:15px;'>Scegli una chat dalla colonna a sinistra.</div></body></html>"));
         return;
     }
 
@@ -566,25 +792,78 @@ void FullMainWindow::refreshMessages() {
 
         const QString time = when.toString(QStringLiteral("HH:mm"));
         const QString delivery = mine ? conversations_.deliveryIndicator(message.id) : QString();
-        const QString meta = delivery.isEmpty() ? time : QStringLiteral("%1 · %2").arg(time).arg(delivery);
+        QString meta = delivery.isEmpty() ? time : QStringLiteral("%1 · %2").arg(time).arg(delivery);
+        if (message.editedAtMs > 0) meta += QCoreApplication::translate("EChat", " · modificato");
         const QString align = mine ? QStringLiteral("right") : QStringLiteral("left");
         const QString background = mine ? QStringLiteral("#384997") : QStringLiteral("#20242c");
         const QString border = mine ? QStringLiteral("#4d5fb6") : QStringLiteral("#2f3540");
-        const QString deleteAction = mine
-            ? QCoreApplication::translate("EChat", " · <a href=\"echat-delete:%1\" style=\"color:#dce1ff;text-decoration:none;\">Elimina</a>")
-                  .arg(message.id.toHtmlEscaped())
-            : QString();
 
-        QString body = message.text.toHtmlEscaped();
-        body.replace(QStringLiteral("\n"), QStringLiteral("<br>"));
+        QString actions = QCoreApplication::translate("EChat", " · <a href=\"echat-reply:%1\" style=\"color:#dce1ff;text-decoration:none;\">Rispondi</a>")
+                              .arg(message.id.toHtmlEscaped());
+        if (mine) {
+            if (message.kind == QStringLiteral("text"))
+                actions += QCoreApplication::translate("EChat", " · <a href=\"echat-edit:%1\" style=\"color:#dce1ff;text-decoration:none;\">Modifica</a>")
+                               .arg(message.id.toHtmlEscaped());
+            actions += QCoreApplication::translate("EChat", " · <a href=\"echat-delete:%1\" style=\"color:#dce1ff;text-decoration:none;\">Elimina</a>")
+                           .arg(message.id.toHtmlEscaped());
+        }
+
+        QString replyBlock;
+        if (!message.replyToMessageId.isEmpty()) {
+            const Message quoted = conversations_.message(message.replyToMessageId);
+            if (!quoted.id.isEmpty() && quoted.conversationId == currentConversationId_) {
+                QString quotedSender = quoted.senderId == identity_.userId ? QCoreApplication::translate("EChat", "Tu") : quoted.senderId;
+                if (peers_.hasPeer(quoted.senderId)) quotedSender = displayNameForPeer(peers_.peer(quoted.senderId));
+                QString quotedText = messagePreview(quoted);
+                if (quotedText.size() > 140) quotedText = quotedText.left(137) + QStringLiteral("...");
+                replyBlock = QStringLiteral(
+                    "<div style='background:#171b22;border-left:3px solid #7b84ff;border-radius:7px;padding:6px 8px;margin-bottom:7px;'>"
+                    "<a href=\"echat-jump:%1\" style=\"text-decoration:none;color:#cbd2ff;\"><b>%2</b><br>"
+                    "<span style='color:#aab3c0;'>%3</span></a></div>")
+                    .arg(quoted.id.toHtmlEscaped(), quotedSender.toHtmlEscaped(), quotedText.toHtmlEscaped());
+            } else {
+                replyBlock = QStringLiteral(
+                    "<div style='background:#171b22;border-left:3px solid #596273;border-radius:7px;padding:6px 8px;margin-bottom:7px;color:#8f99a8;'>"
+                    "Messaggio originale non disponibile</div>");
+            }
+        }
+
+        QString body;
+        if (message.kind == QStringLiteral("file")) {
+            const FileTransfer transfer = conversations_.fileTransfer(message.fileTransferId);
+            const QString transferStatus = conversations_.fileTransferStatus(message.fileTransferId);
+            const bool canOpen = !transfer.id.isEmpty() && !transfer.localPath.isEmpty() &&
+                                 (transfer.direction == FileTransferDirection::Outgoing || transfer.state == QStringLiteral("received"));
+            const QString openAction = canOpen
+                ? QCoreApplication::translate("EChat", " · <a href=\"echat-openfile:%1\" style=\"color:#dce1ff;text-decoration:none;\">Apri</a>").arg(message.fileTransferId.toHtmlEscaped())
+                : QString();
+            QString imagePreview;
+            if (isPreviewableImage(transfer)) {
+                const QString imageUrl = QUrl::fromLocalFile(transfer.localPath).toString(QUrl::FullyEncoded).toHtmlEscaped();
+                const QSize previewSize = previewImageSize(transfer);
+                imagePreview = QStringLiteral(
+                    "<div style='margin:7px 0 4px;'><a href=\"echat-openfile:%1\">"
+                    "<img src=\"%2\" width=\"%3\" height=\"%4\"></a></div>")
+                    .arg(message.fileTransferId.toHtmlEscaped(), imageUrl)
+                    .arg(previewSize.width())
+                    .arg(previewSize.height());
+            }
+            body = QStringLiteral("<div style='min-width:260px;'><b>📎 %1</b>%5<br>"
+                                  "<span style='color:#aeb7c5;font-size:12px;'>%2 · %3%4</span></div>")
+                       .arg(message.fileName.toHtmlEscaped(), humanBytes(message.fileSize), transferStatus.toHtmlEscaped(), openAction, imagePreview);
+        } else {
+            body = message.text.toHtmlEscaped();
+            body.replace(QStringLiteral("\n"), QStringLiteral("<br>"));
+        }
         html += QStringLiteral(
-                    "<div style='text-align:%1;margin:8px 7px;'>"
+                    "<a name=\"%8\"></a><div style='text-align:%1;margin:8px 7px;'>"
                     "<div style='display:inline-block;max-width:70%;background:%2;border:1px solid %3;"
                     "border-radius:14px;padding:9px 12px;text-align:left;'>"
                     "<div style='font-size:10px;color:#b2bbc9;margin-bottom:4px;'><b>%4</b> · %5%6</div>"
-                    "<div style='font-size:14px;line-height:1.35;'>%7</div>"
+                    "%7<div style='font-size:14px;line-height:1.35;'>%9</div>"
                     "</div></div>")
-                    .arg(align).arg(background).arg(border).arg(sender.toHtmlEscaped()).arg(meta.toHtmlEscaped()).arg(deleteAction).arg(body);
+                    .arg(align, background, border, sender.toHtmlEscaped(), meta.toHtmlEscaped(), actions,
+                         replyBlock, message.id.toHtmlEscaped(), body);
     }
     if (items.isEmpty()) {
         html += QCoreApplication::translate("EChat", "<div style='text-align:center;margin-top:120px;color:#7f8998;'>Nessun messaggio. Scrivi il primo messaggio.</div>");
@@ -629,6 +908,34 @@ void FullMainWindow::refreshDetails() {
         }
         auto *item = new QListWidgetItem(label, membersList_);
         item->setToolTip(toolTip);
+    }
+}
+
+void FullMainWindow::refreshTransfers() {
+    if (!transfersList_) return;
+    transfersList_->clear();
+    if (currentConversationId_.isEmpty()) {
+        auto *item = new QListWidgetItem(QCoreApplication::translate("EChat", "Nessun trasferimento"), transfersList_);
+        item->setFlags(Qt::NoItemFlags);
+        return;
+    }
+
+    const auto transfers = conversations_.fileTransfers(currentConversationId_, 12);
+    if (transfers.isEmpty()) {
+        auto *item = new QListWidgetItem(QCoreApplication::translate("EChat", "Nessun file in questa chat"), transfersList_);
+        item->setFlags(Qt::NoItemFlags);
+        return;
+    }
+
+    for (const auto &transfer : transfers) {
+        const QString status = conversations_.fileTransferStatus(transfer.id);
+        const QString label = QStringLiteral("%1  %2\n%3 · %4")
+                                  .arg(transferDirectionSymbol(transfer), transfer.fileName, humanBytes(transfer.fileSize), status);
+        auto *item = new QListWidgetItem(label, transfersList_);
+        item->setData(Qt::UserRole, transfer.id);
+        item->setToolTip(transfer.localPath.isEmpty()
+                             ? QCoreApplication::translate("EChat", "Doppio click disponibile quando il file è locale/completo")
+                             : transfer.localPath);
     }
 }
 
@@ -833,44 +1140,115 @@ void FullMainWindow::openAccountSettings() {
     }
 }
 
-void FullMainWindow::openBluetoothScanner() {
-    auto *dialog = new QDialog(this);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QCoreApplication::translate("EChat", "EChat — Bluetooth"));
-    auto *layout = new QVBoxLayout(dialog);
-    auto *info = new QLabel(QCoreApplication::translate("EChat", "Bluetooth Classic/RFCOMM. È consigliato associare prima i PC dal sistema operativo."));
-    info->setWordWrap(true);
-    auto *list = new QListWidget;
-    auto *connectButton = new QPushButton(QCoreApplication::translate("EChat", "Connetti"));
-    connectButton->setObjectName("primaryButton");
-    layout->addWidget(info);
-    layout->addWidget(list, 1);
-    layout->addWidget(connectButton);
-    dialog->resize(570, 460);
+void FullMainWindow::sendFileFromDialog() {
+    if (currentConversationId_.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("EChat"), QStringLiteral("Seleziona prima una conversazione."));
+        return;
+    }
+    const QString path = QFileDialog::getOpenFileName(this, QCoreApplication::translate("EChat", "Invia file con EChat"));
+    if (path.isEmpty()) return;
+    sendFilePath(path);
+}
 
-    connect(&bluetooth_, &BluetoothTransport::deviceFound, dialog, [list](const QString &name, const QString &address) {
-        for (int i = 0; i < list->count(); ++i)
-            if (list->item(i)->data(Qt::UserRole).toString() == address) return;
-        auto *item = new QListWidgetItem(QStringLiteral("%1  [%2]")
-                                             .arg(name.isEmpty() ? QCoreApplication::translate("EChat", "Senza nome") : name).arg(address), list);
-        item->setData(Qt::UserRole, address);
-    });
-    connect(connectButton, &QPushButton::clicked, dialog, [this, list] {
-        if (auto *item = list->currentItem()) bluetooth_.connectToDevice(item->data(Qt::UserRole).toString());
-    });
-    connect(list, &QListWidget::itemDoubleClicked, dialog, [this](QListWidgetItem *item) {
-        bluetooth_.connectToDevice(item->data(Qt::UserRole).toString());
-    });
-    dialog->show();
-    bluetooth_.scan();
+bool FullMainWindow::sendFilePath(const QString &path) {
+    if (currentConversationId_.isEmpty() || path.isEmpty()) return false;
+    const QFileInfo info(path);
+    if (!info.exists() || !info.isFile()) return false;
+    if (!conversations_.sendFile(currentConversationId_, info.absoluteFilePath(), selectedPolicy())) {
+        statusLabel_->setText(QCoreApplication::translate("EChat", "File non accodato: limite 64 MiB o file non accessibile"));
+        return false;
+    }
+    statusLabel_->setText(QCoreApplication::translate("EChat", "%1 accodato · E2EE · resume automatico").arg(info.fileName()));
+    refreshMessages();
+    refreshTransfers();
+    return true;
+}
+
+void FullMainWindow::dragEnterEvent(QDragEnterEvent *event) {
+    if (currentConversationId_.isEmpty() || !event->mimeData()->hasUrls()) return;
+    for (const auto &url : event->mimeData()->urls()) {
+        if (!url.isLocalFile()) continue;
+        const QFileInfo info(url.toLocalFile());
+        if (info.exists() && info.isFile()) {
+            event->acceptProposedAction();
+            return;
+        }
+    }
+}
+
+void FullMainWindow::dropEvent(QDropEvent *event) {
+    if (currentConversationId_.isEmpty() || !event->mimeData()->hasUrls()) return;
+    int accepted = 0;
+    int rejected = 0;
+    int considered = 0;
+    for (const auto &url : event->mimeData()->urls()) {
+        if (considered >= 16) break;
+        if (!url.isLocalFile()) continue;
+        ++considered;
+        if (sendFilePath(url.toLocalFile())) ++accepted;
+        else ++rejected;
+    }
+    if (accepted > 0) event->acceptProposedAction();
+    if (accepted > 1 || rejected > 0)
+        statusLabel_->setText(QCoreApplication::translate("EChat", "Drag & drop: %1 file accodati, %2 ignorati").arg(accepted).arg(rejected));
+}
+
+void FullMainWindow::openFileFromLink(const QString &transferId) {
+    const FileTransfer transfer = conversations_.fileTransfer(transferId);
+    if (transfer.id.isEmpty() || transfer.localPath.isEmpty()) return;
+    if (transfer.direction == FileTransferDirection::Incoming && transfer.state != QStringLiteral("received")) return;
+    QDesktopServices::openUrl(QUrl::fromLocalFile(transfer.localPath));
+}
+
+void FullMainWindow::openBluetoothScanner() {
+    const auto peerId = discoverDevices(this, peers_, transports_, bluetooth_);
+    if (peerId.isEmpty()) return;
+    const auto id = conversations_.ensureDirectConversation(peerId);
+    refreshConversations();
+    selectConversation(id);
+}
+void FullMainWindow::beginReply(const QString &messageId) {
+    if (currentConversationId_.isEmpty() || messageId.isEmpty()) return;
+    const Message target = conversations_.message(messageId);
+    if (target.id.isEmpty() || target.conversationId != currentConversationId_) return;
+
+    replyToMessageId_ = target.id;
+    QString sender = target.senderId == identity_.userId ? QCoreApplication::translate("EChat", "Tu") : target.senderId;
+    if (peers_.hasPeer(target.senderId)) sender = displayNameForPeer(peers_.peer(target.senderId));
+    QString preview = messagePreview(target);
+    if (preview.size() > 120) preview = preview.left(117) + QStringLiteral("...");
+    replyLabel_->setText(QCoreApplication::translate("EChat", "Rispondi a %1 · %2").arg(sender, preview));
+    replyBar_->setVisible(true);
+    messageEdit_->setFocus();
+}
+
+void FullMainWindow::cancelReply() {
+    replyToMessageId_.clear();
+    if (replyLabel_) replyLabel_->clear();
+    if (replyBar_) replyBar_->setVisible(false);
+}
+
+void FullMainWindow::editMessageFromLink(const QString &messageId) {
+    const Message original = conversations_.message(messageId);
+    if (original.id.isEmpty() || original.senderId != identity_.userId) return;
+
+    bool ok = false;
+    const QString next = QInputDialog::getMultiLineText(
+        this, QCoreApplication::translate("EChat", "Modifica messaggio"), QCoreApplication::translate("EChat", "Testo:"), original.text, &ok).trimmed();
+    if (!ok || next.isEmpty() || next == original.text) return;
+    if (!conversations_.editOwnMessage(messageId, next, selectedPolicy())) {
+        QMessageBox::warning(this, QStringLiteral("EChat"), QCoreApplication::translate("EChat", "Impossibile modificare il messaggio."));
+        return;
+    }
+    statusLabel_->setText(QCoreApplication::translate("EChat", "Messaggio modificato; aggiornamento E2EE accodato"));
+    refreshMessages();
 }
 
 void FullMainWindow::deleteMessageFromLink(const QString &messageId) {
     if (messageId.isEmpty()) return;
     const auto answer = QMessageBox::question(
         this, QCoreApplication::translate("EChat", "Elimina messaggio"),
-        QCoreApplication::translate("EChat", "Eliminare questo messaggio per tutti i destinatari EChat?\n\n"
-                       "La richiesta verra' cifrata e ritentata anche se un destinatario e' temporaneamente offline."),
+        QCoreApplication::translate("EChat", "Eliminare questo messaggio per tutti i destinatari EChat?\n\nLa richiesta verra' cifrata e ritentata anche se un destinatario e' temporaneamente offline."),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (answer != QMessageBox::Yes) return;
 

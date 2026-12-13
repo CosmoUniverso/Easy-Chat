@@ -1,0 +1,36 @@
+[Unit]
+Description=EChat Internet Relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=echat-relay
+Group=echat-relay
+WorkingDirectory=/opt/echat-relay
+EnvironmentFile=/etc/echat-relay/relay.env
+ExecStart=/opt/echat-relay/.venv/bin/python -m relay.server
+Restart=on-failure
+RestartSec=3
+UMask=0077
+
+# Basic sandboxing: relay should only need network sockets and its state directory.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+StateDirectory=echat-relay
+ReadWritePaths=/var/lib/echat-relay
+
+[Install]
+WantedBy=multi-user.target

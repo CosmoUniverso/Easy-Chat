@@ -4,11 +4,15 @@
 #include <QMainWindow>
 
 class QComboBox;
+class QDragEnterEvent;
+class QDropEvent;
 class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
 class QTextBrowser;
+class QPoint;
+class QWidget;
 
 namespace ec {
 class BluetoothTransport;
@@ -34,21 +38,34 @@ public:
 signals:
     void requestLightMode(const QString &conversationId);
 
+protected:
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+
 private:
     void applyTheme();
     void refreshConversations();
     void refreshMessages();
     void refreshHeader();
     void refreshDetails();
+    void refreshTransfers();
     void refreshRouteStatus();
     void selectConversation(const QString &id);
     void setConversationFilter(int mode);
+    void openConversationContextMenu(const QPoint &pos);
+    void loadDraftForCurrentConversation();
 
     void createDirectChat();
     void createGroup();
     void manageCurrentGroup();
     void openAccountSettings();
     void openBluetoothScanner();
+    void sendFileFromDialog();
+    bool sendFilePath(const QString &path);
+    void openFileFromLink(const QString &transferId);
+    void beginReply(const QString &messageId);
+    void cancelReply();
+    void editMessageFromLink(const QString &messageId);
     void deleteMessageFromLink(const QString &messageId);
     TransportPolicy selectedPolicy() const;
 
@@ -64,6 +81,7 @@ private:
 
     QListWidget *conversationList_ = nullptr;
     QListWidget *membersList_ = nullptr;
+    QListWidget *transfersList_ = nullptr;
     QTextBrowser *messages_ = nullptr;
     QLineEdit *messageEdit_ = nullptr;
     QLineEdit *searchEdit_ = nullptr;
@@ -76,6 +94,9 @@ private:
     QLabel *queueLabel_ = nullptr;
     QLabel *statusLabel_ = nullptr;
     QLabel *detailsTitle_ = nullptr;
+    QWidget *replyBar_ = nullptr;
+    QLabel *replyLabel_ = nullptr;
+    QString replyToMessageId_;
     QPushButton *manageGroupButton_ = nullptr;
     QPushButton *allFilterButton_ = nullptr;
     QPushButton *directFilterButton_ = nullptr;
