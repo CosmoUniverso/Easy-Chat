@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0-beta.1
+
+- Promote cumulative DEV4.7 as the public beta maintenance baseline.
+- Update public README, release metadata and installation guidance.
+- Preserve the tested runtime, protocol v6, database schema, Qt versions and all historical releases.
+- Linux QUIC remains experimental; Linux notifications and remaining field scenarios are not fully qualified.
+
 ## 0.12.0-dev4.7 (unreleased)
 
 - Includes all DEV4.6 changes.

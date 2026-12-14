@@ -47,7 +47,7 @@ int main(int argc, char *argv[]) {
     QApplication::setApplicationName("EC");
     const QString legacyDataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     QApplication::setApplicationName("EChat");
-    QApplication::setApplicationVersion("0.12.0-dev4.7");
+    QApplication::setApplicationVersion("0.12.0-beta.1");
     QSettings settings;
     const auto args = app.arguments();
 #ifdef Q_OS_LINUX

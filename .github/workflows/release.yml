@@ -2,7 +2,7 @@ name: Build EChat development checkpoint
 
 on:
   push:
-    branches: [develop/v0.12.0-beta1]
+    branches: [main, 'develop/**']
   workflow_dispatch:
 
 permissions:
