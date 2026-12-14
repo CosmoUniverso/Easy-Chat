@@ -3,16 +3,14 @@
 #include "core/PeerManager.h"
 #include "crypto/CryptoEngine.h"
 #include "storage/Database.h"
-#include "transport/TransportManager.h"
-#include "transport/bluetooth/BluetoothTransport.h"
-#include "transport/internet/RelayTransport.h"
-#include "transport/lan/LanTransport.h"
+#include "transport/BuiltinTransports.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QMetaObject>
 #include <QStandardPaths>
+#include <QSettings>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -23,7 +21,7 @@ int main(int argc, char *argv[]) {
     QCoreApplication::setApplicationName("EC");
     const QString legacyDataDir=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     QCoreApplication::setApplicationName("EChat");
-    QCoreApplication::setApplicationVersion("0.7.0-experimental");
+    QCoreApplication::setApplicationVersion("0.12.0-beta.1-experimental");
 
     try {
         const QString dataDir=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
@@ -42,13 +40,19 @@ int main(int argc, char *argv[]) {
             identity=crypto.createIdentity(QString::fromStdString(name)); db.saveIdentity(identity);
         }
 
-        ec::PeerManager peers(db); ec::TransportManager transports; ec::BluetoothTransport bluetooth; ec::LanTransport lan; ec::RelayTransport relay;
-        transports.addTransport(&bluetooth); transports.addTransport(&lan); transports.addTransport(&relay);
+        ec::PeerManager peers(db); ec::BuiltinTransports builtin;
+        auto &transports = builtin.manager; auto &bluetooth = builtin.bluetooth;
         transports.setIdentity(identity);
+        QSettings settings;
+        bluetooth.setAutomaticDiscovery(settings.value("network/bluetoothAutoDiscovery", true).toBool());
+#ifdef Q_OS_LINUX
+        if (!qEnvironmentVariableIsSet("ECHAT_DISABLE_QUIC")) qputenv("ECHAT_DISABLE_QUIC", settings.value("network/quicEnabled", false).toBool() ? "0" : "1");
+#endif
         ec::ConversationManager conversations(db,crypto,peers,transports,identity);
+        conversations.setReadReceiptsEnabled(settings.value("privacy/readReceipts", true).toBool());
         ec::CliController cli(identity,crypto,peers,conversations,transports,bluetooth);
 
-        std::cout << "EChat CLI 0.7.0 - SPERIMENTALE\nDigita 'help'.\n> " << std::flush;
+        std::cout << "EChat CLI 0.12.0-beta.1 - SPERIMENTALE\nDigita 'help'.\n> " << std::flush;
         transports.startAll();
 
         std::thread input([&cli] {

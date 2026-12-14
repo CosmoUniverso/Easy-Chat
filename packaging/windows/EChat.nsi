@@ -3,7 +3,7 @@ Unicode True
 
 !define APPNAME "EChat"
 !define COMPANY "Easy Chat"
-!define VERSION "0.7.0"
+!define VERSION "0.12.0-beta.1"
 
 Name "${APPNAME} ${VERSION}"
 OutFile "EChat-Windows-x64-Setup.exe"

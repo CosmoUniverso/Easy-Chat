@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "echat-relay"
+version = "0.1.0.dev9"
+description = "Opaque WSS store-and-forward relay companion for EChat"
+requires-python = ">=3.11"
+dependencies = ["aiohttp>=3.13,<4", "cryptography>=43,<48"]
+
+[project.scripts]
+echat-relay = "relay.server:main"
+echat-relay-token = "relay.token:main"
+
+[tool.setuptools.packages.find]
+include = ["relay*"]

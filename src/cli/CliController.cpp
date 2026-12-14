@@ -27,7 +27,10 @@ CliController::CliController(const LocalIdentity &identity, CryptoEngine &crypto
     connect(&conversations_, &ConversationManager::messageAdded, this, [this](const Message &m) {
         if (m.senderId == identity_.userId) return;
         QString sender = peers_.hasPeer(m.senderId) ? peers_.peer(m.senderId).username : m.senderId;
-        print(QStringLiteral("\n[%1] %2: %3").arg(m.conversationId.left(8), sender, m.text));
+        const QString body = m.kind == QStringLiteral("file")
+            ? QStringLiteral("[file] %1 (%2 byte)").arg(m.fileName).arg(m.fileSize)
+            : m.text;
+        print(QStringLiteral("\n[%1] %2: %3").arg(m.conversationId.left(8), sender, body));
     });
 }
 
@@ -47,6 +50,7 @@ void CliController::printHelp() const {
           "  use <id|indice>              seleziona conversazione\n"
           "  messages                     cronologia conversazione corrente\n"
           "  send <testo>                 invia messaggio\n"
+          "  file <percorso>               invia file (max 64 MiB)\n"
           "  group <nome>|<peer1,peer2>   crea gruppo\n"
           "  route                        route disponibili nella chat corrente\n"
           "  policy <auto|bt|lan|net|prefer-bt|prefer-lan|prefer-net>\n"
@@ -106,7 +110,10 @@ void CliController::showMessages() const {
     for(const auto &m:conversations_.messages(currentConversationId_)){
         QString sender=m.senderId==identity_.userId?QStringLiteral("tu"):(peers_.hasPeer(m.senderId)?peers_.peer(m.senderId).username:m.senderId);
         const QString time=QDateTime::fromMSecsSinceEpoch(m.timestampMs).toLocalTime().toString("HH:mm:ss");
-        print(QStringLiteral("[%1] %2: %3").arg(time,sender,m.text));
+        const QString body = m.kind == QStringLiteral("file")
+            ? QStringLiteral("[file] %1 (%2 byte) · %3").arg(m.fileName).arg(m.fileSize).arg(conversations_.fileTransferStatus(m.fileTransferId))
+            : m.text;
+        print(QStringLiteral("[%1] %2: %3").arg(time,sender,body));
     }
 }
 
@@ -147,6 +154,13 @@ void CliController::execute(const QString &raw) {
         if(currentConversationId_.isEmpty()){ print("Prima usa 'chat' o 'use'."); return; }
         if(arg.isEmpty()){ print("Uso: send <testo>"); return; }
         const bool sent=conversations_.sendMessage(currentConversationId_,arg,policy_); print(sent?QStringLiteral("Invio avviato."):QStringLiteral("Nessuna route disponibile: messaggio salvato/pending.")); return;
+    }
+    if(cmd=="file"){
+        if(currentConversationId_.isEmpty()){ print("Prima usa 'chat' o 'use'."); return; }
+        if(arg.isEmpty()){ print("Uso: file <percorso>"); return; }
+        const bool accepted=conversations_.sendFile(currentConversationId_,arg,policy_);
+        print(accepted?QStringLiteral("File accodato: E2EE + resume."):QStringLiteral("Impossibile accodare il file (controlla percorso/dimensione)."));
+        return;
     }
     if(cmd=="group"){
         const int sep=arg.indexOf('|'); if(sep<1){ print("Uso: group <nome>|<peer1,peer2>"); return; }

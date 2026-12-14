@@ -1,14 +1,34 @@
+#include <QCoreApplication>
 #include "transport/lan/LanTransport.h"
 #include "core/Protocol.h"
 
-#include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkDatagram>
 #include <QNetworkInterface>
+#include <QBluetoothLocalDevice>
 #include <QtGlobal>
 
 namespace ec {
+namespace {
+QString localBluetoothAddress() {
+    const auto adapters = QBluetoothLocalDevice::allDevices();
+    if (adapters.isEmpty()) return {};
+    QBluetoothLocalDevice local(adapters.first().address());
+    if (!local.isValid() || local.hostMode() == QBluetoothLocalDevice::HostPoweredOff) return {};
+    return local.address().toString();
+}
+bool activeLocalAddress(const QHostAddress &address) {
+    if (address.isNull()) return false;
+    for (const auto &iface : QNetworkInterface::allInterfaces()) {
+        const auto flags = iface.flags();
+        if (!flags.testFlag(QNetworkInterface::IsUp) || !flags.testFlag(QNetworkInterface::IsRunning)) continue;
+        for (const auto &entry : iface.addressEntries())
+            if (entry.ip() == address) return true;
+    }
+    return false;
+}
+}
 
 LanTransport::LanTransport(QObject *parent)
     : Transport(parent), quic_(this) {
@@ -84,7 +104,8 @@ void LanTransport::start() {
         return;
     }
 
-    quicStarted_ = quic_.start(QuicPort);
+    // Optional diagnostic switch; normal installations still use QUIC.
+    quicStarted_ = qEnvironmentVariableIntValue("ECHAT_DISABLE_QUIC") != 1 && quic_.start(QuicPort);
 
     if (!server_.isListening()) {
         if (!server_.listen(QHostAddress::AnyIPv4, TcpPort)) {
@@ -126,6 +147,12 @@ bool LanTransport::sendFrame(const Peer &peer, const QByteArray &frame) {
     auto *socket = connectedTcpSocket(peer.lanHost);
     if (!socket) return false;
     return socket->write(frame) == frame.size();
+}
+
+bool LanTransport::requestDiscovery() {
+    if (identity_.userId.isEmpty() || discovery_.state() != QAbstractSocket::BoundState) return false;
+    announce();
+    return true;
 }
 
 void LanTransport::announce() {
@@ -228,19 +255,19 @@ void LanTransport::attachTcpSocket(QTcpSocket *socket) {
 
 void LanTransport::sendTcpHello(QTcpSocket *socket) {
     if (!socket || identity_.userId.isEmpty()) return;
-    socket->write(protocol::frame(protocol::hello(identity_)));
+    socket->write(protocol::frame(protocol::hello(identity_, localBluetoothAddress())));
 }
 
 void LanTransport::sendQuicHello(const QString &host) {
     if (identity_.userId.isEmpty() || host.isEmpty()) return;
-    quic_.send(host, protocol::frame(protocol::hello(identity_)));
+    quic_.send(host, protocol::frame(protocol::hello(identity_, localBluetoothAddress())));
     emit statusMessage(QCoreApplication::translate("EChat", "LAN QUIC connesso: %1").arg(host));
 }
 
 QTcpSocket *LanTransport::connectedTcpSocket(const QString &host) const {
     for (auto *socket : tcpSockets_) {
         if (!socket || socket->state() != QAbstractSocket::ConnectedState) continue;
-        if (socket->peerAddress().toString() == host) return socket;
+        if (socket->peerAddress().toString() == host && activeLocalAddress(socket->localAddress())) return socket;
     }
     return nullptr;
 }

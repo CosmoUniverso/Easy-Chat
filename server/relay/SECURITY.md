@@ -1,0 +1,22 @@
+# Security notes
+
+- The relay stores and forwards **opaque application ciphertext**. It must never log or parse message bodies.
+- TLS/WSS remains mandatory and should terminate at a trusted reverse proxy on port 443. The Ed25519 challenge authenticates the client to the relay; TLS authenticates the relay endpoint to the client and protects metadata in transit.
+- DEV8 no longer sends a reusable bearer token in the HTTP/WebSocket upgrade request.
+- Each high-entropy client token derives an Ed25519 private key using `SHA-256("ECHAT-RELAY-CREDENTIAL-SEED-1\\0" || UTF8(token))`. The relay stores only the 32-byte Ed25519 public key. Theft of `credentials.json` therefore does not provide a client signing secret.
+- Authentication signatures are bound to the peer ID, credential `kid`, a fresh 32-byte server nonce and a fresh 32-byte client nonce. A captured signature cannot authenticate a different WebSocket challenge.
+- The credential file is versioned and supports overlapping `kid` values, `not_before`, and `expires_at`. Use overlapping keys for rotation and atomic file replacement for reloads.
+- Active sessions are periodically revalidated. A removed credential, a public key replaced under the same `kid`, or an expired credential closes the session. `ECHAT_RELAY_AUTH_RECHECK` controls the maximum ordinary revocation-detection interval.
+- Authentication handshakes have a timeout plus per-peer/global pending-handshake limits to bound unauthenticated WebSocket resource use.
+- Authentication audit records contain only event type, peer, `kid`, result and reason. They deliberately exclude raw tokens, verifier bytes, server/client nonces and signatures.
+- Client relay tokens must remain high entropy and device/identity specific. The deterministic key derivation is not intended to strengthen weak human passwords.
+- Relay authentication is transport authentication, not a replacement for EChat's existing Ed25519/X25519 E2EE identity and signed end-to-end ACK semantics. A later desktop integration may bind relay credentials directly to an existing EC identity key after that design is reviewed.
+- Relay custody ACK is deliberately separate from the existing EChat signed end-to-end ACK. Never mark a chat message delivered merely because the relay accepted it or a destination returned custody ACK.
+- `report_e2e_delivered` is only a source-authenticated lifecycle report. The source EC client must first verify the existing signed E2E ACK.
+- Active store-and-forward is bounded by TTL, per-peer/global byte and item-count quotas, frame-size limit and peer-scoped rate/session limits.
+- Lifecycle history is separately bounded by retention time and row count. Terminal history stores routing metadata, timestamps and SHA-256 of the opaque payload, not completed ciphertext.
+- Tombstones reduce `packet_id` replay/conflict ambiguity only for their configured retention window. Packet IDs must still be cryptographically random/unique at the client.
+- Unknown/non-capable destinations are rejected. The relay will not become an unrestricted generic drop box.
+- SQLite contains sensitive metadata and active opaque ciphertext. Protect the host/database even though application payloads remain encrypted.
+- Authentication and capability negotiation remain separate gates. Persisted capability state never authorizes delivery to a fresh socket before current-session capability registration.
+- `dead_letter()` remains a local/admin store primitive and is not remotely callable by peers.

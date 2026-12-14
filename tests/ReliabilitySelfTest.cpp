@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QTemporaryDir>
 #include <iostream>
+#include <stdexcept>
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
@@ -55,6 +56,27 @@ int main(int argc, char **argv) {
     message.text = "delete me";
     message.timestampMs = 123;
     db.saveMessage(message, "local");
+    if (!db.hasMessage(message.id) || db.messageById(message.id).text != message.text) {
+        std::cerr << "plain message persistence failed\n";
+        return 28;
+    }
+    auto duplicate = message;
+    duplicate.text = "must not overwrite";
+    db.saveMessage(duplicate, "local");
+    if (db.messageById(message.id).text != message.text) {
+        std::cerr << "duplicate message overwrote original\n";
+        return 29;
+    }
+    auto invalid = message;
+    invalid.id = "invalid-missing-sender";
+    invalid.senderId = QString{};
+    bool rejected = false;
+    try { db.saveMessage(invalid, "local"); }
+    catch (const std::runtime_error &) { rejected = true; }
+    if (!rejected || db.hasMessage(invalid.id)) {
+        std::cerr << "invalid message silently accepted\n";
+        return 30;
+    }
     db.saveDelivery(message.id, "bob", "pending-retry");
     out.id = "message|m-delete|bob";
     out.logicalId = message.id;
@@ -91,6 +113,174 @@ int main(int argc, char **argv) {
         return 7;
     }
 
+    db.setConversationPinned(group.id, true);
+    if (!db.conversationPinned(group.id)) {
+        std::cerr << "conversation pin persistence failed\n";
+        return 13;
+    }
+    db.incrementConversationUnread(group.id);
+    db.incrementConversationUnread(group.id);
+    if (db.conversationUnreadCount(group.id) != 2) {
+        std::cerr << "unread counter failed\n";
+        return 14;
+    }
+    db.markConversationRead(group.id, 1234);
+    if (db.conversationUnreadCount(group.id) != 0) {
+        std::cerr << "mark read failed\n";
+        return 15;
+    }
+    db.markConversationUnread(group.id);
+    if (db.conversationUnreadCount(group.id) != 1) {
+        std::cerr << "mark unread failed\n";
+        return 16;
+    }
+    db.setConversationDraft(group.id, "draft survives UI switches");
+    if (db.conversationDraft(group.id) != "draft survives UI switches") {
+        std::cerr << "draft persistence failed\n";
+        return 17;
+    }
+
+    db.setConversationDraft(group.id, QString{});
+    if (!db.conversationDraft(group.id).isEmpty()) {
+        std::cerr << "null draft clear failed\n";
+        return 31;
+    }
+
+    ec::Message reply;
+    reply.id = "reply-1";
+    reply.conversationId = group.id;
+    reply.senderId = "alice";
+    reply.text = "reply body";
+    reply.replyToMessageId = "quoted-1";
+    reply.timestampMs = 1500;
+    db.saveMessage(reply, "local");
+    const auto storedReply = db.messageById(reply.id);
+    if (storedReply.id != reply.id || storedReply.text != reply.text ||
+        storedReply.replyToMessageId != "quoted-1" || storedReply.editedAtMs != 0) {
+        std::cerr << "reply metadata persistence failed\n";
+        return 18;
+    }
+
+    db.saveMessageEdit(reply.id, "alice", group.id, "edited reply", 1600);
+    if (!db.applyStoredMessageEdit(reply.id, "alice", group.id)) {
+        std::cerr << "message edit apply failed\n";
+        return 19;
+    }
+    const auto editedReply = db.messageById(reply.id);
+    if (editedReply.text != "edited reply" || editedReply.editedAtMs != 1600 ||
+        editedReply.replyToMessageId != "quoted-1") {
+        std::cerr << "message edit persistence failed\n";
+        return 20;
+    }
+
+    db.saveMessageEdit("late-message", "bob", group.id, "late edited text", 1800);
+    ec::Message late;
+    late.id = "late-message";
+    late.conversationId = group.id;
+    late.senderId = "bob";
+    late.text = "old text";
+    late.timestampMs = 1700;
+    db.saveMessage(late, "received");
+    if (!db.applyStoredMessageEdit(late.id, late.senderId, late.conversationId) ||
+        db.messageById(late.id).text != "late edited text") {
+        std::cerr << "out-of-order edit persistence failed\n";
+        return 21;
+    }
+
+    ec::Message fileMessage;
+    fileMessage.id = "file-message-1";
+    fileMessage.conversationId = group.id;
+    fileMessage.senderId = "alice";
+    fileMessage.kind = "file";
+    fileMessage.fileTransferId = "transfer-1";
+    fileMessage.fileName = "demo.bin";
+    fileMessage.fileMimeType = "application/octet-stream";
+    fileMessage.fileSize = 512;
+    fileMessage.fileSha256 = QByteArray(32, '\x11');
+    fileMessage.timestampMs = 2000;
+    db.saveMessage(fileMessage, "local");
+    const auto storedFileMessage = db.messageById(fileMessage.id);
+    if (storedFileMessage.id != fileMessage.id || !storedFileMessage.text.isEmpty() ||
+        storedFileMessage.kind != "file" || storedFileMessage.fileTransferId != "transfer-1" ||
+        storedFileMessage.fileName != "demo.bin" || storedFileMessage.fileSize != 512 ||
+        storedFileMessage.fileSha256 != fileMessage.fileSha256) {
+        std::cerr << "file message metadata persistence failed\n";
+        return 22;
+    }
+
+    ec::FileTransfer transfer;
+    transfer.id = "transfer-1";
+    transfer.messageId = fileMessage.id;
+    transfer.conversationId = group.id;
+    transfer.senderId = "alice";
+    transfer.direction = ec::FileTransferDirection::Outgoing;
+    transfer.fileName = "demo.bin";
+    transfer.mimeType = "application/octet-stream";
+    transfer.fileSize = 512;
+    transfer.sha256 = fileMessage.fileSha256;
+    transfer.chunkSize = 256;
+    transfer.totalChunks = 2;
+    transfer.localPath = "/tmp/demo.bin";
+    transfer.state = "sending";
+    transfer.createdAtMs = 2000;
+    transfer.updatedAtMs = 2000;
+    db.saveFileTransfer(transfer);
+    if (db.fileTransfer("transfer-1").fileName != "demo.bin" ||
+        db.fileTransferForMessage(fileMessage.id).id != "transfer-1") {
+        std::cerr << "file transfer persistence failed\n";
+        return 23;
+    }
+    auto noOptional = transfer;
+    noOptional.mimeType = QString{};
+    noOptional.localPath = QString{};
+    db.saveFileTransfer(noOptional);
+    const auto storedOptional = db.fileTransfer(transfer.id);
+    if (storedOptional.id != transfer.id || !storedOptional.mimeType.isEmpty() || !storedOptional.localPath.isEmpty()) {
+        std::cerr << "optional file transfer fields failed\n";
+        return 32;
+    }
+    db.saveFileTransfer(transfer);
+    const auto transferList = db.fileTransfers(group.id, 10);
+    if (transferList.size() != 1 || transferList.first().id != "transfer-1") {
+        std::cerr << "file transfer list query failed\n";
+        return 27;
+    }
+
+    db.saveFileChunk("transfer-1", 0, "chunk-0", false);
+    db.saveFileChunk("transfer-1", 1, "chunk-1", false);
+    db.saveDelivery("chunk-0", "bob", "delivered");
+    db.saveDelivery("chunk-1", "bob", "pending-retry");
+    if (db.fileTransferForChunkMessage("chunk-0") != "transfer-1" ||
+        db.fileChunkMessageId("transfer-1", 0) != "chunk-0" ||
+        db.totalFileChunkDeliveryCount("transfer-1") != 2 ||
+        db.deliveredFileChunkDeliveryCount("transfer-1") != 1 ||
+        db.deliveredFileChunkCount("transfer-1") != 1) {
+        std::cerr << "file chunk delivery accounting failed\n";
+        return 24;
+    }
+    db.markFileChunkReceived("transfer-1", 0, "chunk-0");
+    if (!db.fileChunkReceived("transfer-1", 0) || db.receivedFileChunkCount("transfer-1") != 1) {
+        std::cerr << "file receive resume state failed\n";
+        return 25;
+    }
+
+    ec::OutboxEntry chunkOut;
+    chunkOut.id = "message|chunk-1|bob";
+    chunkOut.targetId = "bob";
+    chunkOut.payload = R"({"type":"message"})";
+    chunkOut.policy = ec::TransportPolicy::PreferLan;
+    chunkOut.kind = "message";
+    chunkOut.logicalId = "chunk-1";
+    chunkOut.createdAtMs = 2000;
+    chunkOut.nextAttemptMs = 2000;
+    chunkOut.expiresAtMs = 9000;
+    db.saveOutbox(chunkOut);
+    db.cancelFileTransferQueues("transfer-1");
+    if (db.outboxCount() != 0 || db.fileTransfer("transfer-1").state != "cancelled") {
+        std::cerr << "file transfer cancellation failed\n";
+        return 26;
+    }
+
     ec::RelaySpoolEntry relay;
     relay.packetId = "p1";
     relay.targetId = "carol";
@@ -114,6 +304,6 @@ int main(int argc, char **argv) {
         return 10;
     }
 
-    std::cout << "EChat persistent reliability + deletion/group metadata self-test: OK\n";
+    std::cout << "EChat reliability + files + replies/edits + local conversation state self-test: OK\n";
     return 0;
 }

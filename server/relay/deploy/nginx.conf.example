@@ -1,0 +1,35 @@
+# TLS termination example. Replace relay.example.net and certificate paths.
+server {
+    listen 443 ssl;
+    server_name relay.example.net;
+
+    ssl_certificate     /etc/letsencrypt/live/relay.example.net/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/relay.example.net/privkey.pem;
+
+    location = /relay/ws {
+        proxy_pass http://127.0.0.1:8765/ws;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header X-EChat-Peer $http_x_echat_peer;
+        proxy_set_header X-EChat-Credential $http_x_echat_credential;
+        proxy_set_header Host $host;
+        proxy_read_timeout 75s;
+        proxy_send_timeout 75s;
+        proxy_buffering off;
+    }
+
+    # Do NOT proxy /readyz or /metrics. The relay sees the local reverse proxy
+    # as a loopback connection, so its local-IP check cannot protect proxied routes.
+    location = /relay/readyz { return 404; }
+    location = /relay/metrics { return 404; }
+    location = /readyz { return 404; }
+    location = /metrics { return 404; }
+
+    # Keep health information local; do not publish spool statistics by default.
+    location = /relay/healthz {
+        allow 127.0.0.1;
+        deny all;
+        proxy_pass http://127.0.0.1:8765/healthz;
+    }
+}

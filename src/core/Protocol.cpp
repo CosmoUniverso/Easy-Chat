@@ -1,6 +1,7 @@
 #include "core/Protocol.h"
 
 #include <QDataStream>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QUuid>
@@ -29,7 +30,7 @@ QByteArray helloMaterial(const QString &userId,
                          const QByteArray &signingPublicKey,
                          const QByteArray &kxPublicKey,
                          const QJsonObject &caps) {
-    QByteArray out("ECHello-v4");
+    QByteArray out("ECHello-v6");
     appendField(out, QByteArray::number(ProtocolVersion));
     appendField(out, userId.toUtf8());
     appendField(out, username.toUtf8());
@@ -48,8 +49,16 @@ QByteArray helloMaterial(const QString &userId,
     return out;
 }
 
+QByteArray extensionMaterial(const QString &userId, const QString &address) {
+    QByteArray out("ECHelloExtension-v1");
+    appendField(out, userId.toUtf8());
+    appendField(out, address.toUtf8());
+    appendField(out, QByteArray("read-receipt-v1"));
+    return out;
+}
+
 QByteArray ackMaterial(const QString &messageId, const QString &senderId) {
-    QByteArray out("ECAck-v4");
+    QByteArray out("ECAck-v6");
     appendField(out, messageId.toUtf8());
     appendField(out, senderId.toUtf8());
     return out;
@@ -58,7 +67,7 @@ QByteArray ackMaterial(const QString &messageId, const QString &senderId) {
 QByteArray relayMaterial(const QString &packetId, const QString &originId,
                          const QString &targetId, qint64 createdAtMs, int maxHops,
                          int policy, const QByteArray &innerPayload) {
-    QByteArray out("ECRelay-v4");
+    QByteArray out("ECRelay-v6");
     appendField(out, packetId.toUtf8());
     appendField(out, originId.toUtf8());
     appendField(out, targetId.toUtf8());
@@ -102,13 +111,13 @@ QList<QJsonObject> consume(QByteArray &buffer) {
     return objects;
 }
 
-QJsonObject hello(const LocalIdentity &identity) {
+QJsonObject hello(const LocalIdentity &identity, const QString &bluetoothAddress) {
     const QJsonObject caps{
         {"bluetooth", true},
         {"lan", true},
         {"internet", false},
         {"groups", true},
-        {"files", false},
+        {"files", true},
         {"mesh", true},
         {"quic", ECHAT_HAVE_MSQUIC != 0},
         {"tcpFallback", true}
@@ -120,8 +129,16 @@ QJsonObject hello(const LocalIdentity &identity) {
                          reinterpret_cast<const unsigned char *>(material.constData()),
                          static_cast<unsigned long long>(material.size()),
                          reinterpret_cast<const unsigned char *>(identity.signingSecretKey.constData()));
+    const auto extension = extensionMaterial(identity.userId, bluetoothAddress);
+    QByteArray extensionSignature(crypto_sign_BYTES, Qt::Uninitialized);
+    crypto_sign_detached(reinterpret_cast<unsigned char *>(extensionSignature.data()), nullptr,
+        reinterpret_cast<const unsigned char *>(extension.constData()),
+        static_cast<unsigned long long>(extension.size()),
+        reinterpret_cast<const unsigned char *>(identity.signingSecretKey.constData()));
     return {
         {"type", "hello"},
+        {"extensionBluetoothAddress", bluetoothAddress},
+        {"extensionSignature", QString::fromLatin1(extensionSignature.toBase64())},
         {"protocol", ProtocolVersion},
         {"userId", identity.userId},
         {"username", identity.username},
@@ -148,6 +165,26 @@ bool verifyHello(const QJsonObject &object) {
         reinterpret_cast<const unsigned char *>(material.constData()),
         static_cast<unsigned long long>(material.size()),
         reinterpret_cast<const unsigned char *>(signPk.constData())) == 0;
+}
+
+bool verifyHelloExtension(const QJsonObject &object) {
+    const auto userId = object.value("userId").toString();
+    const auto address = object.value("extensionBluetoothAddress").toString();
+    const auto pk = QByteArray::fromBase64(object.value("signingPublicKey").toString().toLatin1());
+    const auto sig = QByteArray::fromBase64(object.value("extensionSignature").toString().toLatin1());
+    if (userId.isEmpty() || address.size() > 32 || pk.size() != crypto_sign_PUBLICKEYBYTES || sig.size() != crypto_sign_BYTES) return false;
+    const auto material = extensionMaterial(userId, address);
+    return crypto_sign_verify_detached(reinterpret_cast<const unsigned char *>(sig.constData()),
+        reinterpret_cast<const unsigned char *>(material.constData()),
+        static_cast<unsigned long long>(material.size()),
+        reinterpret_cast<const unsigned char *>(pk.constData())) == 0;
+}
+
+QString readReceiptId(const QString &messageId, const QString &readerId) {
+    QByteArray material("ECReadReceipt-v1");
+    appendField(material, messageId.toUtf8());
+    appendField(material, readerId.toUtf8());
+    return QStringLiteral("read-") + QString::fromLatin1(QCryptographicHash::hash(material, QCryptographicHash::Sha256).toHex());
 }
 
 QJsonObject encryptedMessage(const EncryptedEnvelope &e) {

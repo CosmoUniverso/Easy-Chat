@@ -21,6 +21,8 @@ enum class TransportPolicy {
 
 enum class ConversationType { Direct, Group };
 
+enum class FileTransferDirection { Outgoing = 0, Incoming = 1 };
+
 struct LocalIdentity {
     QString userId;
     QString username;
@@ -31,6 +33,7 @@ struct LocalIdentity {
 };
 
 struct PeerConnectivity {
+    bool readReceiptsCapable = false; // authenticated HELLO extension, refreshed on reconnect
     bool bluetoothCapable = false;
     bool bluetoothReachable = false;
     bool lanCapable = false;
@@ -51,7 +54,8 @@ struct Peer {
     QByteArray kxPublicKey;
     QByteArray signingPublicKey;
     QString identityFingerprint;
-    QString bluetoothAddress;
+    QString bluetoothAddress; // learned from authenticated RFCOMM HELLO
+    QString bluetoothHintAddress; // signed LAN hint, not proof of an open/authenticated route
     QString lanHost;
     quint16 lanPort = 0;
     QString relayDeviceId;
@@ -73,10 +77,38 @@ struct Message {
     QString text;
     QString kind = QStringLiteral("text");
     QString targetMessageId;
+    QString replyToMessageId;
+    QString fileTransferId;
+    QString fileName;
+    QString fileMimeType;
+    qint64 fileSize = 0;
+    QByteArray fileSha256;
+    int fileChunkIndex = -1;
+    int fileChunkCount = 0;
+    QByteArray fileChunkData;
     qint64 timestampMs = 0;
+    qint64 editedAtMs = 0;
     ConversationType conversationType = ConversationType::Direct;
     QString conversationName;
     QStringList conversationMembers;
+};
+
+struct FileTransfer {
+    QString id;
+    QString messageId;
+    QString conversationId;
+    QString senderId;
+    FileTransferDirection direction = FileTransferDirection::Outgoing;
+    QString fileName;
+    QString mimeType;
+    qint64 fileSize = 0;
+    QByteArray sha256;
+    int chunkSize = 0;
+    int totalChunks = 0;
+    QString localPath;
+    QString state;
+    qint64 createdAtMs = 0;
+    qint64 updatedAtMs = 0;
 };
 
 struct EncryptedEnvelope {

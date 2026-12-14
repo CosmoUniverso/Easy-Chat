@@ -1,21 +1,3 @@
-# Aggiornare Easy-Chat su GitHub
+# Release and maintenance
 
-Repository locale:
-
-```bash
-~/Scaricati/Easy-Chat-local
-```
-
-Per applicare la v0.7.0 sopra il clone Git esistente:
-
-```bash
-unzip -o ~/Scaricati/EChat-GitHub-ready-v0.7.0.zip -d ~/Scaricati/Easy-Chat-local
-cd ~/Scaricati/Easy-Chat-local
-
-git status
-git add -A
-git commit -m "EChat v0.7 dual Light and Full UI"
-git push
-```
-
-Il push su `main` avvia `Build and Release EChat`. Se Windows e Linux sono verdi, viene pubblicata la prerelease `v0.7.0`.
+The public maintenance baseline is v0.12.0-beta.1, promoted from DEV4.7. See README.md, CHANGELOG.md and RELEASE_NOTES.md. GitHub Actions builds and tests main and development branches; it does not automatically publish releases. For a new release, use a unique version and tag, run both CI jobs, download artifacts from that exact commit, verify the checksums, and publish via GitHub Releases. Preserve the existing history and releases. Do not force-push or overwrite tags.
